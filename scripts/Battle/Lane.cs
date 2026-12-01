@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -19,7 +19,7 @@ public sealed class Lane
 		Owner = owner;
 		Row = row;
 		Panel = panel;
-		Cards = panel.GetNode<HBoxContainer>("Cards");
+		Cards = panel.GetNode<LaneCards>("Cards");
 
 		// Стиль в сцене общий для всех линий одного игрока. Делаем копию,
 		// чтобы подсветка одной линии не красила остальные.
@@ -31,7 +31,12 @@ public sealed class Lane
 	public PlayerState Owner { get; }
 	public int Row { get; }
 	public PanelContainer Panel { get; }
-	public HBoxContainer Cards { get; }
+
+	/// <summary>Контейнер карт: ставит каждую карту в клетку по её номеру (Card.LaneSlot).</summary>
+	public LaneCards Cards { get; }
+
+	/// <summary>Невидимая карта под номером 0: сюда указывает стрелка нападения на линию.</summary>
+	public Control ZeroCard => Cards.ZeroCard;
 
 	/// <summary>Все карты на линии: существа обоих игроков и выпавшее снаряжение.</summary>
 	public IEnumerable<Card> AllCards => Cards.GetChildren().OfType<Card>();

@@ -1,4 +1,6 @@
-﻿using System.Linq;
+using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace CardGame;
 
@@ -22,6 +24,9 @@ public enum CardType
 
 	/// <summary>Лежит в контейнере преимуществ игрока и действует долго.</summary>
 	Advantage,
+
+	/// <summary>Стоит на линии, у него есть прочность и дверь. Существа могут в него входить.</summary>
+	Building,
 }
 
 public static class CardTypeExtensions
@@ -35,6 +40,7 @@ public static class CardTypeExtensions
 		CardType.Enchantment => "Чары",
 		CardType.Equipment => "Снаряжение",
 		CardType.Advantage => "Преимущество",
+		CardType.Building => "Здание",
 		_ => type.ToString(),
 	};
 }
@@ -61,6 +67,7 @@ public enum CardTag
 	Golem,
 	Skaven,
 	Priest,
+	Deity,
 }
 
 public static class CardTagExtensions
@@ -104,6 +111,12 @@ public sealed class CardData
 	public int Defense { get; init; }
 	public int Block { get; init; }
 
+	/// <summary>
+	/// Дверь здания: на столько уменьшается урон существам внутри, а сама дверь получает заблокированный урон.
+	/// Прочность здания хранится в Health: так урон и гибель работают так же, как у существ.
+	/// </summary>
+	public int Door { get; init; }
+
 	public CardType[] Types { get; init; } = [];
 
 	/// <summary>Тэги карты: Человек, Демон и т.д.</summary>
@@ -114,7 +127,16 @@ public sealed class CardData
 	/// Погиб герой и других героев у игрока нет — игрок проиграл.
 	/// </summary>
 	public bool IsHero { get; init; }
-
+	
+	/// <summary>
+	/// Карта — водяная: в её цене (основной, не альтернативной) есть вода,
+	/// либо это карта оплаты воды (payment_water).
+	/// Нужно Хороводу нериад и Снежной лавине.
+	/// </summary>
+	public bool IsWaterCard =>
+		Cost.Any(mc => mc.Types.Contains(ManaType.Water))
+		|| PaymentManaType == ManaType.Water;
+	
 	/// <summary>Цена розыгрыша в мане. Пустой массив — мана не нужна.</summary>
 	public ManaCost[] Cost { get; init; } = [];
 
@@ -126,7 +148,18 @@ public sealed class CardData
 	/// Cost = [2 золота], AlternativeCosts = [new CostOption { Mana = [1 вера] }].
 	/// </summary>
 	public CostOption[] AlternativeCosts { get; init; } = [];
-
+		
+	/// <summary>
+	/// Стоимость усиления при розыгрыше из руки. Пусто — усиления нет.
+	/// Усиление — это отдельный вариант оплаты поверх обычной цены.
+	/// </summary>
+	public ManaCost[] UpgradeCost { get; init; } = [];
+	
+	/// <summary>
+	/// Если выбрано усиление — разыграть карту на вторую линию владельца (не спрашивая CanPlayOnSecondLine).
+	/// </summary>
+	public bool UpgradePlaysOnSecondLine { get; init; }
+	
 	/// <summary>Сколько карт из руки нужно сбросить в добавок к цене (Трюк пиромана).</summary>
 	public int DiscardCost { get; init; }
 
@@ -162,12 +195,23 @@ public sealed class CardData
 
 	/// <summary>false — служебная карта, в драфт не попадает (например, «Легион (чары)»).</summary>
 	public bool InDraft { get; init; } = true;
+	
+	/// <summary>
+	/// В кого трансформируется карта в начале соответствующей фазы. null — не трансформируется.
+	/// Тип фазы запоминается в Card.TransformPhaseType в момент розыгрыша/предыдущей трансформации.
+	/// </summary>
+	public string TransformToId { get; init; }
 
 	/// <summary>Жетон (Крыса): создаётся способностями, в драфт не попадает, при смерти просто исчезает.</summary>
 	public bool IsToken { get; init; }
 
 	/// <summary>Заклинание нужно бросить на существо (любого игрока).</summary>
 	public bool TargetsCreature { get; init; }
+	/// <summary>
+	/// Заклинание выбирает линию, а не конкретную цель. Бросок на любую линию проходит валидацию.
+	/// Lane попадает в AbilityContext как TargetLane.
+	/// </summary>
+	public bool TargetsLane { get; init; }
 
 	/// <summary>
 	/// Задан только у карт оплаты: какую ману карта даёт.
@@ -183,4 +227,13 @@ public sealed class CardData
 	public bool Is(CardType type) => Types.Contains(type);
 
 	public bool Has(CardTag tag) => Tags.Contains(tag);
+	
+	/// <summary>
+	/// Цена карты при розыгрыше считается из цели, а не из data.Cost.
+	/// null — обычная цена (data.Cost).
+	/// </summary>
+	public Func<Card, ManaCost[]> CostFromTarget { get; init; }
+
+	/// <summary>Заклинание может целиться в здание (для CostFromTarget-заклинаний).</summary>
+	public bool TargetsBuilding { get; init; }
 }

@@ -14,6 +14,9 @@ public sealed class CostOption
 
 	/// <summary>Сколько карт из руки сбросить (игрок выбирает какие).</summary>
 	public int Discard { get; init; }
+	
+	/// <summary>Выбран усиленный вариант оплаты (базовая цена + UpgradeCost).</summary>
+	public bool Upgraded { get; init; }
 
 	/// <summary>Текст для окна «Как оплатить?»: «2 Золото + 1 сброс карты».</summary>
 	public override string ToString()
@@ -23,6 +26,7 @@ public sealed class CostOption
 			parts.Add($"{Labor} труда");
 		if (Discard > 0)
 			parts.Add($"сбросить {Discard} карт(у)");
-		return parts.Count == 0 ? "бесплатно" : string.Join(" + ", parts);
+		string cost = parts.Count == 0 ? "бесплатно" : string.Join(" + ", parts);
+		return Upgraded ? $"Усиление: {cost}" : cost;
 	}
 }

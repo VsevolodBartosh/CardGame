@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace CardGame;
 
@@ -74,6 +74,12 @@ public enum ActivationTarget
 
 	/// <summary>Существо под вашим контролем.</summary>
 	FriendlyCreature,
+	
+	/// <summary>Человек под вашим контролем.</summary>
+	FriendlyHumanCreature,
+
+	/// <summary>Существо внутри этого здания (Баня умиротворения).</summary>
+	CreatureInThisBuilding,
 }
 
 /// <summary>
@@ -112,7 +118,10 @@ public sealed class AbilityData
 
 	/// <summary>Прибавка к атаке существа, к которому прикреплена карта (снаряжение, чары).</summary>
 	public int AttackBonus { get; init; }
-
+	
+	/// <summary>Прибавка к защите существа, к которому прикреплена карта (снаряжение, чары).</summary>
+	public int DefenseBonus { get; init; }
+	
 	/// <summary>Полёт: нападает на 1 линию дальше, заблокировать могут только с линии цели.</summary>
 	public bool Flight { get; init; }
 
@@ -139,7 +148,7 @@ public sealed class AbilityData
 
 	/// <summary>Нападая на существо, после схватки оглушает того, с кем билось.</summary>
 	public bool StunsWhenAttacking { get; init; }
-
+	
 	/// <summary>Выстрел. null — у способности нет выстрела.</summary>
 	public ShotInfo Shot { get; init; }
 
@@ -148,6 +157,18 @@ public sealed class AbilityData
 
 	/// <summary>Нападение этого существа нельзя заблокировать.</summary>
 	public bool Unblockable { get; init; }
+
+	/// <summary>Порчеустойчивость: не может быть целью вражеских заклинаний, чар и способностей (кроме выстрела).</summary>
+	public bool Hexproof { get; init; }
+
+	/// <summary>Пробивной удар: если нападение заблокировали, излишек урона получает изначальная цель.</summary>
+	public bool Piercing { get; init; }
+
+	/// <summary>
+	/// Условие розыгрыша карты из руки (Элементали из сброса: нужна хотя бы одна оплата нужной маны в сбросе).
+	/// null — условия нет. Source — разыгрываемая карта, Player — кто разыгрывает.
+	/// </summary>
+	public Func<AbilityContext, bool> PlayCondition { get; init; }
 
 	/// <summary>Кладбище: погибшие существа попадают на эту карту, а не в сброс.</summary>
 	public bool CollectsDeadCreatures { get; init; }
@@ -160,6 +181,58 @@ public sealed class AbilityData
 
 	/// <summary>После стольких оплат трудом существо даёт 2 труда вместо 1 (Усердный). 0 — свойства нет.</summary>
 	public int DoubleLaborAfter { get; init; }
+	
+	/// <summary>
+	/// Существо всегда обездвижено.
+	/// </summary>
+	public bool AlwaysImmobilized { get; init; }
+	
+	/// <summary>
+	/// Отступление: когда на существо нападают, оно вместо боя отходит на 1 линию назад.
+	/// </summary>
+	public bool Retreat { get; init; }
+	
+	/// <summary>
+	/// Бдительность: существо не поворачивается, когда атакует существо или здание.
+	/// </summary>
+	public bool Vigilance { get; init; }
+	/// <summary>
+	/// В начале своей фазы атаки существо автоматически атакует случайное существо
+	/// в радиусе 1 ряда (независимо от владельца), если может. Атаку нельзя отменить.
+	/// </summary>
+	public bool AutoAttacksNearestCreature { get; init; }
+	
+	/// <summary>
+	/// Пока это существо под контролем игрока, его нейтральные заклинания и чары
+	/// (стоимость только «любая» или бесплатные) считаются огненными.
+	/// </summary>
+	public bool NeutralSpellsAreFire { get; init; }
+	
+	// ───────── Свойства зданий ─────────
+
+	/// <summary>Форпост: существ выбранного типа можно разыгрывать прямо внутрь, здание платит 1 ману их цены.</summary>
+	public bool PlayIntoForChosenTag { get; init; }
+
+	/// <summary>Убежище: если внутри есть существо, ни здание, ни существ внутри нельзя атаковать, обстреливать и в него входить.</summary>
+	public bool ProtectsWhenOccupied { get; init; }
+
+	/// <summary>Баня: существа внутри не могут нападать.</summary>
+	public bool NoAttackFromInside { get; init; }
+
+	/// <summary>Баня: существо оппонента может войти, даже если внутри ваше существо.</summary>
+	public bool AnyoneMayEnter { get; init; }
+
+	/// <summary>Баня: здание нельзя разыграть на первую линию (ближнюю к руке) любого из игроков.</summary>
+	public bool NotOnFirstLine { get; init; }
+
+	/// <summary>Наблюдательный пост: прибавка к дистанции выстрела существ внутри.</summary>
+	public int ShotDistanceBonusInside { get; init; }
+
+	/// <summary>
+	/// Способность здания может активировать любой игрок, у которого есть существо внутри
+	/// (Баня: оппонент, вошедший в неё, тоже пользуется её способностями).
+	/// </summary>
+	public bool UsableByOccupants { get; init; }
 
 	// ───────── Срабатывают по событию ─────────
 
@@ -180,6 +253,21 @@ public sealed class AbilityData
 
 	/// <summary>Это существо объявило нападение на существо. Target — атакованное существо.</summary>
 	public Action<AbilityContext> OnAttackDeclared { get; init; }
+
+	/// <summary>Это существо напало на существо и схватка состоялась (Чумной монах). Target — атакованное существо.</summary>
+	public Action<AbilityContext> OnAfterAttackFight { get; init; }
+	
+	// <summary>
+	/// Это существо отступило (сработало Отступление).
+	/// Target — само существо (host, если способность с чар).
+	/// </summary>
+	public Action<AbilityContext> OnRetreatTriggered { get; init; }
+
+	/// <summary>
+	/// Это существо атаковало, не повернувшись благодаря Бдительности.
+	/// Target — само существо (host, если способность с чар).
+	/// </summary>
+	public Action<AbilityContext> OnVigilanceTriggered { get; init; }
 
 	// ───────── Активируемая способность ─────────
 

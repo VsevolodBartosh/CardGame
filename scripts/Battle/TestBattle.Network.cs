@@ -77,6 +77,21 @@ public partial class TestBattle
 		}
 
 		_rng = new Random(GameSession.Seed);
+
+		if (GameSession.ViaServer)
+		{
+			// Через сервер матчмейкинга: хоста нет, порядок команд задаёт сервер.
+			MatchClient client = MatchClient.Instance;
+			client.StartReceived += OnServerStart;
+			client.CommandReceived += OnServerCommand;
+			client.OpponentLeft += OnOpponentLeft;
+			client.ConnectionLost += OnServerConnectionLost;
+			ReadySyncCheck();
+			client.SendReady();
+			ShowHint("Ждём, пока соперник загрузит бой…");
+			return;
+		}
+
 		Multiplayer.PeerDisconnected += OnPeerDisconnected;
 		Multiplayer.ServerDisconnected += OnServerDisconnected;
 
@@ -103,21 +118,35 @@ public partial class TestBattle
 			Send(BattleCommand.Of("start"));
 	}
 
-	private void OnPeerDisconnected(long id) => ShowDisconnected();
+	private void OnPeerDisconnected(long id) => ShowDisconnected("Соперник отключился.");
 
-	private void OnServerDisconnected() => ShowDisconnected();
+	private void OnServerDisconnected() => ShowDisconnected("Соперник отключился.");
 
-	private void ShowDisconnected()
+	// ── Сервер матчмейкинга ──
+
+	private void OnServerStart() => ExecuteCommand(BattleCommand.Of("start"));
+
+	private void OnServerCommand(string json) => ExecuteCommand(JsonSerializer.Deserialize<BattleCommand>(json));
+
+	private void OnOpponentLeft() => ShowDisconnected("Соперник вышел из игры.");
+
+	private void OnServerConnectionLost() => ShowDisconnected("Связь с сервером потеряна.");
+
+	private void ShowDisconnected(string reason)
 	{
+		// Партия уже закончилась победой — экран итогов не трогаем.
+		if (_gameEnded)
+			return;
+
 		_gameEnded = true;
 		_gameOverText.Text = "Связь потеряна";
-		_gameOverReason.Text = "Соперник отключился.";
+		_gameOverReason.Text = reason;
 		_gameOver.Show();
 	}
 
 	// ───────────── Отправка и выполнение команд ─────────────
 
-	/// <summary>Отправить команду: в тестовой битве — выполнить сразу, в онлайне — через хоста обоим.</summary>
+	/// <summary>Отправить команду: в тестовой битве — выполнить сразу, в онлайне — через сервер или хоста обоим.</summary>
 	private void Send(BattleCommand command)
 	{
 		if (!GameSession.Online)
@@ -127,7 +156,9 @@ public partial class TestBattle
 		}
 
 		string json = JsonSerializer.Serialize(command);
-		if (Multiplayer.IsServer())
+		if (GameSession.ViaServer)
+			MatchClient.Instance.SendCommand(json); // Сервер вернёт команду обоим, и нам тоже.
+		else if (Multiplayer.IsServer())
 			Rpc(MethodName.ApplyCommand, json);
 		else
 			RpcId(1, MethodName.RequestCommand, json);
@@ -163,6 +194,7 @@ public partial class TestBattle
 		{
 			SynchronizationContext.SetSynchronizationContext(previous);
 		}
+		AfterCommandExecuted(command);
 	}
 
 	private void Execute(BattleCommand c)
@@ -195,7 +227,16 @@ public partial class TestBattle
 				ExecuteCancel();
 				break;
 			case "take_random":
-				OnTakeRandomFromDiscard(PlayerByIndex(I(0)));
+				// Ints: [чей сброс, NetId кладбища или -1 — обычный сброс].
+				OnTakeRandomFromPile(new DiscardPile(PlayerByIndex(I(0)), I(1) >= 0 ? CardByNetId(I(1)) : null));
+				break;
+			case "cancel_attack":
+				if (CardByNetId(I(0)) is { } attacker)
+					CancelAttack(attacker, I(1), I(2));
+				break;
+			case "cancel_defense":
+				if (CardByNetId(I(0)) is { } defender)
+					CancelDefense(defender);
 				break;
 			case "activate":
 				if (CardByNetId(I(0)) is { } source)
@@ -207,6 +248,7 @@ public partial class TestBattle
 				var copy = CardScene.Instantiate<Card>();
 				copy.Setup(c.Strings[0]);
 				copy.Player = PlayerByIndex(I(0));
+				copy.SourceGraveyard = c.Ints.Length > 1 && I(1) >= 0 ? CardByNetId(I(1)) : null;
 				OnActivateRequested(copy, c.Strings[1], fromDiscard: true);
 				break;
 			}
@@ -230,6 +272,9 @@ public partial class TestBattle
 				break;
 			case "pick":
 				AnswerPick(c.Strings.ToList());
+				break;
+			case "starter_pick":
+				OnStarterPick(I(0), I(1), c.Strings.ToList());
 				break;
 		}
 
@@ -283,8 +328,8 @@ public partial class TestBattle
 
 	private void UiTakeRandom()
 	{
-		if (_viewedDiscardOwner != null && IsLocal(ActingPlayer))
-			Send(BattleCommand.Of("take_random", IndexOf(_viewedDiscardOwner)));
+		if (_viewedPile != null && IsLocal(ActingPlayer))
+			Send(BattleCommand.Of("take_random", IndexOf(_viewedPile.Owner), _viewedPile.Graveyard?.NetId ?? -1));
 	}
 
 	private void UiActivate(Card card, string abilityId)
@@ -295,7 +340,8 @@ public partial class TestBattle
 		if (IsInPlay(card))
 			Send(BattleCommand.WithStrings("activate", [card.NetId], abilityId));
 		else
-			Send(BattleCommand.WithStrings("activate_discard", [IndexOf(card.Player)], card.Data.Id, abilityId));
+			Send(BattleCommand.WithStrings("activate_discard", [IndexOf(card.Player), card.SourceGraveyard?.NetId ?? -1],
+				card.Data.Id, abilityId));
 	}
 
 	private void UiLaneInput(Lane lane, InputEvent @event)
@@ -361,17 +407,29 @@ public partial class TestBattle
 		var answer = new PendingAnswer(player, null, new TaskCompletionSource<List<string>>());
 		_pendingAnswers.Enqueue(answer);
 
+		List<string> options = ids.ToList();
 		if (IsLocal(player))
-			PickHere(player, text, ids.ToList(), min, max);
+		{
+			PickHere(player, text, options, min, max);
+		}
 		else
+		{
 			ShowHint($"Ждём: {player.Name} выбирает карты…");
+
+			// Во время драфта ожидающий видит то же окно: карты соперника рубашкой, свои герои и своя колода.
+			if (_draft != null)
+				_draftView.Watch($"Выбирает {player.Name}…", $"Соперник: {text}. Его карты скрыты, пока он выбирает.", options.Count, CardScene,
+					_draft.GetValueOrDefault(_localPlayer), _draft.GetValueOrDefault(player));
+		}
 
 		return answer.Pick.Task;
 	}
 
 	private async void PickHere(PlayerState player, string text, List<string> ids, int min, int max)
 	{
-		List<string> picked = await _draftView.Pick($"{player.Name}: {text}", ids, min, max, CardScene);
+		// Во время драфта рядом с выбором видно, что игрок уже набрал (_draft); после драфта — нет.
+		List<string> picked = await _draftView.Pick($"{player.Name}: {text}", ids, min, max, CardScene,
+			_draft?.GetValueOrDefault(player), _draft?.GetValueOrDefault(OpponentOf(player)));
 		Send(BattleCommand.WithStrings("pick", [], [.. picked]));
 	}
 
@@ -388,6 +446,8 @@ public partial class TestBattle
 	{
 		if (_pendingAnswers.TryDequeue(out PendingAnswer answer) && answer.Pick != null)
 		{
+			// Убрать окно просмотра до SetResult: следующий выбор (или окно для своего выбора) откроется сразу внутри него.
+			_draftView.StopWatching();
 			ShowHint("");
 			answer.Pick.SetResult(ids);
 		}
@@ -397,6 +457,7 @@ public partial class TestBattle
 	{
 		if (GameSession.Online)
 		{
+			MatchClient.Instance.Leave();
 			Multiplayer.MultiplayerPeer = null;
 			GetTree().ChangeSceneToFile("res://scenes/main.tscn");
 		}

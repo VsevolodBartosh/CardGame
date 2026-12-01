@@ -50,14 +50,14 @@ public partial class TestBattle
 	{
 		if (card.Attachments.Count > 0)
 			return null;
-		if (_attacks.Any(a => a.TargetCard == card || a.Defender == card))
+		if (_attacks.Any(a => a.TargetCard == card || a.Defenders.Contains(card)))
 			return null;
 
 		// Нападающие складываются, только если нападают на одно и то же.
 		Attack attack = _attacks.FirstOrDefault(a => a.Attacker == card);
 		string role = attack == null
 			? "-"
-			: $"A:{attack.TargetCard?.GetInstanceId()}:{attack.TargetLane.Row}:{_attacks.Count(a => a.Attacker == card)}";
+			: $"A:{attack.TargetCard?.GetInstanceId()}:{attack.EnterTarget?.GetInstanceId()}:{attack.TargetLane.Row}:{_attacks.Count(a => a.Attacker == card)}";
 
 		string ammo = string.Join(",", card.Abilities.Where(a => a.Shot != null).Select(a => card.AmmoLeft(a)));
 		string lanes = string.Join(",", card.VisitedLanes.Select(l => l.Row).OrderBy(r => r));
@@ -65,10 +65,10 @@ public partial class TestBattle
 		return string.Join("|",
 			card.Data.Id, card.Player.Name, card.OwnerPlayer?.Name,
 			card.CurrentHealth, card.BonusAttack, card.BonusDefense, card.BonusHealth,
-			card.IsTapped, card.StunTurns, card.ImmobilizedBy?.Name,
+			card.IsTapped, card.StunTurns, card.ImmobilizedBy?.Name, card.PreparingBy?.Name,
 			card.LaborPaid, ammo, card.ChosenMana, card.StoredCards.Count, card.CostDiscount,
-			card.TempAttack, card.IsPoisoned, card.LaborCount,
-			lanes, role);
+			card.TempAttack, card.IsPoisoned, card.LaborCount, card.InBuilding?.GetInstanceId(),
+			lanes, role, card.Abilities.Count);
 	}
 
 	/// <summary>Двойной клик: стопку разложить, разложенные одинаковые карты — сложить обратно.</summary>

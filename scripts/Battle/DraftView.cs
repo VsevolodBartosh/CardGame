@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Godot;
@@ -6,7 +6,23 @@ using Godot;
 namespace CardGame;
 
 /// <summary>
+/// Что игрок уже набрал за драфт: герои, герой для начала матча и взятые карты.
+/// Бой обновляет эти списки после каждого выбора, окно драфта их только показывает.
+/// </summary>
+public sealed class DraftCollection
+{
+	public List<string> Heroes { get; } = [];
+
+	/// <summary>Герой, которого игрок выставит на поле в начале матча. null — ещё не выбран.</summary>
+	public string StartHero { get; set; }
+
+	public List<string> Cards { get; } = [];
+}
+
+/// <summary>
 /// Окно драфта: показывает карты на выбор, игрок кликами отмечает нужное количество и жмёт «Готово».
+/// Слева — уже взятые герои: свои (герой для начала матча в золотой рамке) и соперника.
+/// Справа — кнопка «Колода»: открывает взятые карты в том же окне, что и колода в бою.
 /// Корень сцены draft_view.tscn.
 /// </summary>
 public partial class DraftView : Control
@@ -15,11 +31,30 @@ public partial class DraftView : Control
 	[Signal]
 	public delegate void CardDetailsRequestedEventHandler(Card card);
 
+	/// <summary>Нажата кнопка «Колода»: бой покажет эти карты в окне колоды (DiscardView).</summary>
+	[Signal]
+	public delegate void DeckRequestedEventHandler(string[] cardIds);
+
 	private static readonly Color SelectedColor = new(1f, 0.85f, 0.2f);
 
+	/// <summary>Золото рамки стартового героя — темнее жёлтой подсветки выбора, чтобы их не путать.</summary>
+	private static readonly Color GoldColor = new(0.85f, 0.65f, 0.13f);
+
 	private Label _title;
+	private Label _hint;
+	private string _pickHint; // Подсказка из сцены «Клик — выбрать карту…»: при просмотре её заменяем.
 	private HBoxContainer _cards;
 	private Button _confirmButton;
+	private Control _heroesPanel;
+	private HBoxContainer _heroList;
+	private Label _noHeroes;
+	private HBoxContainer _enemyHeroList;
+	private Label _noEnemyHeroes;
+	private Control _deckPanel;
+	private Button _deckButton;
+
+	// Взятые карты: их покажет кнопка «Колода».
+	private string[] _deckIds = [];
 
 	private readonly List<Card> _selected = [];
 	private int _minCount;
@@ -28,10 +63,24 @@ public partial class DraftView : Control
 
 	public override void _Ready()
 	{
-		_title = GetNode<Label>("Center/Panel/Column/Title");
-		_cards = GetNode<HBoxContainer>("Center/Panel/Column/Cards");
-		_confirmButton = GetNode<Button>("Center/Panel/Column/ConfirmButton");
+		const string center = "Center/Row/Panel/Column";
+		_title = GetNode<Label>($"{center}/Title");
+		_hint = GetNode<Label>($"{center}/Hint");
+		_pickHint = _hint.Text;
+		_cards = GetNode<HBoxContainer>($"{center}/Cards");
+		_confirmButton = GetNode<Button>($"{center}/ConfirmButton");
 		_confirmButton.Pressed += OnConfirmPressed;
+
+		const string heroes = "Center/Row/HeroesPanel/Column";
+		_heroesPanel = GetNode<Control>("Center/Row/HeroesPanel");
+		_heroList = GetNode<HBoxContainer>($"{heroes}/List");
+		_noHeroes = GetNode<Label>($"{heroes}/Empty");
+		_enemyHeroList = GetNode<HBoxContainer>($"{heroes}/EnemyList");
+		_noEnemyHeroes = GetNode<Label>($"{heroes}/EnemyEmpty");
+
+		_deckPanel = GetNode<Control>("Center/Row/DeckPanel");
+		_deckButton = GetNode<Button>("Center/Row/DeckPanel/DeckButton");
+		_deckButton.Pressed += () => EmitSignal(SignalName.DeckRequested, _deckIds);
 		Hide();
 	}
 
@@ -42,42 +91,165 @@ public partial class DraftView : Control
 	public Task<List<string>> Pick(string title, IEnumerable<string> cardIds, int count, PackedScene cardScene) =>
 		Pick(title, cardIds, count, count, cardScene);
 
-	/// <summary>Выбрать от minCount до maxCount карт (например, «до 2 существ» — от 0 до 2).</summary>
-	public Task<List<string>> Pick(string title, IEnumerable<string> cardIds, int minCount, int maxCount, PackedScene cardScene)
+	/// <summary>
+	/// Выбрать от minCount до maxCount карт (например, «до 2 существ» — от 0 до 2).
+	/// collection — что игрок уже набрал, opponent — что набрал соперник (из этого видны только его герои).
+	/// null — боковых панелей нет (окно открыто не для драфта, а, например, для изгнания из сброса).
+	/// </summary>
+	public Task<List<string>> Pick(string title, IEnumerable<string> cardIds, int minCount, int maxCount, PackedScene cardScene,
+		DraftCollection collection = null, DraftCollection opponent = null)
 	{
 		_title.Text = title;
 		_minCount = minCount;
 		_count = maxCount;
 		_selected.Clear();
+		IsWatching = false;
+		_confirmButton.Show();
+		_hint.Text = _pickHint;
 
-		foreach (Node child in _cards.GetChildren())
-		{
-			_cards.RemoveChild(child);
-			child.QueueFree();
-		}
-
+		Clear(_cards);
 		foreach (string id in cardIds)
 		{
-			// Под картой подпись с названием: на самой карте пока только жёлтый квадрат.
-			var column = new VBoxContainer();
 			var card = cardScene.Instantiate<Card>();
 			card.Setup(id);
 			card.Clicked += ToggleSelection;
 			card.RightClicked += c => EmitSignal(SignalName.CardDetailsRequested, c);
-			column.AddChild(card);
-
-			var name = new Label { Text = card.Data.Name, HorizontalAlignment = HorizontalAlignment.Center };
-			name.AddThemeFontSizeOverride("font_size", 11);
-			column.AddChild(name);
-			_cards.AddChild(column);
+			_cards.AddChild(Captioned(card, TextLimits.MaxCharsDraftCardName));
 		}
 
+		ShowCollection(collection, opponent, cardScene);
 		UpdateConfirmButton();
 		Show();
 
 		_result = new TaskCompletionSource<List<string>>();
 		return _result.Task;
 	}
+
+	/// <summary>
+	/// Окно открыто «для просмотра»: выбирает соперник, а этот игрок только ждёт.
+	/// Карты соперника лежат рубашкой вверх, кнопки «Готово» нет.
+	/// </summary>
+	public bool IsWatching { get; private set; }
+
+	/// <summary>
+	/// Показать ожидающему игроку окно драфта, пока выбирает соперник (онлайн).
+	/// count — сколько карт у соперника на выбор: видно только их количество, сами карты рубашкой.
+	/// collection — что набрал этот игрок (его кнопка «Колода»), opponent — соперник (видны его герои).
+	/// </summary>
+	public void Watch(string title, string hint, int count, PackedScene cardScene, DraftCollection collection, DraftCollection opponent)
+	{
+		_title.Text = title;
+		_hint.Text = hint;
+		_selected.Clear();
+		_result = null;
+		IsWatching = true;
+		_confirmButton.Hide();
+
+		Clear(_cards);
+		for (int i = 0; i < count; i++)
+		{
+			// Id карты не передаём вовсе: какую-то «пустую» карту рисуем просто рубашкой.
+			var card = cardScene.Instantiate<Card>();
+			_cards.AddChild(Captioned(card, TextLimits.MaxCharsDraftCardName, "?"));
+			card.SetFaceDown(true);
+		}
+
+		ShowCollection(collection, opponent, cardScene);
+		Show();
+	}
+
+	/// <summary>Соперник выбрал — убрать окно просмотра. Если окно открыто для своего выбора, не трогаем.</summary>
+	public void StopWatching()
+	{
+		if (!IsWatching)
+			return;
+
+		IsWatching = false;
+		Hide();
+	}
+
+	/// <summary>Карта с подписью-названием под ней: на самой карте пока только картинка. Длинное название переносится.</summary>
+	private static VBoxContainer Captioned(Card card, int maxChars, string caption = null)
+	{
+		var column = new VBoxContainer();
+		column.AddChild(card);
+
+		var name = new Label
+		{
+			Text = caption ?? TextWrap.Wrap(card.Data.Name, maxChars),
+			HorizontalAlignment = HorizontalAlignment.Center,
+		};
+		name.AddThemeFontSizeOverride("font_size", 11);
+		column.AddChild(name);
+		return column;
+	}
+
+	// ───────── Боковые панели ─────────
+
+	private void ShowCollection(DraftCollection collection, DraftCollection opponent, PackedScene cardScene)
+	{
+		_heroesPanel.Visible = collection != null;
+		_deckPanel.Visible = collection != null;
+		if (collection == null)
+			return;
+
+		// Слева сверху свои герои: стартовый — в золотой рамке с подписью «на поле».
+		FillHeroes(_heroList, _noHeroes, collection.Heroes, collection.StartHero, cardScene);
+		
+		_enemyHeroList.Visible = false;
+		_noEnemyHeroes.Visible = false;
+
+		// Справа кнопка колоды: само окно с картами откроет бой (то же окно, что у колоды в партии).
+		_deckIds = collection.Cards.ToArray();
+		_deckButton.Text = $"Колода\n{_deckIds.Length}";
+		_deckButton.Disabled = _deckIds.Length == 0;
+	}
+
+	private void FillHeroes(HBoxContainer list, Label empty, IReadOnlyList<string> heroIds, string startHero, PackedScene cardScene)
+	{
+		Clear(list);
+		empty.Visible = heroIds.Count == 0;
+		foreach (string id in heroIds)
+		{
+			var hero = cardScene.Instantiate<Card>();
+			hero.Setup(id);
+			hero.RightClicked += c => EmitSignal(SignalName.CardDetailsRequested, c);
+			hero.Clicked += c => EmitSignal(SignalName.CardDetailsRequested, c); // Выбирать тут нечего — клик тоже открывает.
+			VBoxContainer captioned = Captioned(hero, TextLimits.MaxCharsDraftHeroName);
+			list.AddChild(id == startHero ? GoldFrame(captioned) : captioned);
+		}
+	}
+
+	/// <summary>Золотая рамка вокруг героя, который начнёт матч на поле.</summary>
+	private static PanelContainer GoldFrame(Control content)
+	{
+		var style = new StyleBoxFlat { BgColor = new Color(0, 0, 0, 0), BorderColor = GoldColor };
+		style.SetBorderWidthAll(3);
+		style.SetContentMarginAll(4);
+		style.SetCornerRadiusAll(4);
+
+		var frame = new PanelContainer { TooltipText = "Этот герой начнёт матч на поле" };
+		frame.AddThemeStyleboxOverride("panel", style);
+		frame.AddChild(content);
+
+		var label = new Label { Text = "на поле", HorizontalAlignment = HorizontalAlignment.Center };
+		label.AddThemeFontSizeOverride("font_size", 10);
+		label.AddThemeColorOverride("font_color", GoldColor);
+		content.AddChild(label);
+		return frame;
+	}
+
+	private static void Clear(Node container)
+	{
+		// RemoveChild сразу, QueueFree удалит узел в конце кадра.
+		foreach (Node child in container.GetChildren())
+		{
+			container.RemoveChild(child);
+			child.QueueFree();
+		}
+	}
+
+	// ───────── Выбор ─────────
 
 	private void ToggleSelection(Card card)
 	{

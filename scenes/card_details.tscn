@@ -264,11 +264,14 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.95, 0.5, 0.15, 1)
 text = "Описание"
 
-[node name="Description" type="Label" parent="Center/Columns/RightPanel/Right/DescriptionBox/DescriptionColumn"]
+[node name="Scroll" type="ScrollContainer" parent="Center/Columns/RightPanel/Right/DescriptionBox/DescriptionColumn"]
 layout_mode = 2
-size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="Description" type="Label" parent="Center/Columns/RightPanel/Right/DescriptionBox/DescriptionColumn/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
 text = "Способность 1"
-autowrap_mode = 3
 
 [node name="Activations" type="VBoxContainer" parent="Center/Columns/RightPanel/Right"]
 layout_mode = 2
@@ -298,7 +301,11 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.95, 0.85, 0.2, 1)
 text = "Пояснения"
 
-[node name="Text" type="Label" parent="Center/Columns/GlossaryPanel/Column"]
+[node name="Scroll" type="ScrollContainer" parent="Center/Columns/GlossaryPanel/Column"]
 layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="Text" type="Label" parent="Center/Columns/GlossaryPanel/Column/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 13
-autowrap_mode = 3

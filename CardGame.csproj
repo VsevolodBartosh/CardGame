@@ -5,4 +5,24 @@
     <RootNamespace>CardGame</RootNamespace>
     <Nullable>disable</Nullable>
   </PropertyGroup>
+
+  <!--
+    «Отпечаток» исходного кода: при каждой сборке считаем хэш всех .cs в scripts/ и зашиваем его
+    в сборку (AssemblyMetadata «SourceHash»). Игра превращает его в номер сборки (GameSession.NetVersion),
+    и сервер ставит в пару только игроков с одинаковым кодом. Так разные APK не попадут в один бой.
+  -->
+  <Target Name="EmbedSourceHash" BeforeTargets="GetAssemblyAttributes">
+    <ItemGroup>
+      <_SourceForHash Include="scripts\**\*.cs" />
+    </ItemGroup>
+    <GetFileHash Files="@(_SourceForHash)">
+      <Output TaskParameter="Items" ItemName="_SourceHashes" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>SourceHash</_Parameter1>
+        <_Parameter2>@(_SourceHashes->'%(RecursiveDir)%(Filename):%(FileHash)', ';')</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
 </Project>

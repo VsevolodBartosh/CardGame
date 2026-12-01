@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -26,7 +26,9 @@ public partial class TestBattle
 	{
 		Card copy = CreateCard(source.Data.Id, source.Player, source.Player.Hand);
 		copy.PlayedPhase = _phaseCounter;
+		copy.MarkAsToken();
 		PlaceOnLane(copy, LaneOf(source));
+		copy.SetPreparing(source.Player);
 	}
 
 	/// <summary>Вернуть карту в руку хозяина: с поля или из сброса (Тень вечной ночи, Гадство).</summary>
@@ -35,6 +37,10 @@ public partial class TestBattle
 		PlayerState owner = card.OwnerPlayer ?? card.Player;
 		string id = card.Data.DiscardAsId ?? card.Data.Id;
 		Lane lane = LaneOf(card);
+
+		// Здание вернулось в руку — существа из него остаются на линии.
+		foreach (Card occupant in Occupants(card).ToList())
+			occupant.SetInBuilding(null);
 
 		if (lane != null)
 		{
@@ -56,8 +62,9 @@ public partial class TestBattle
 		}
 		else
 		{
-			// Карта из сброса (временная копия): убираем запись из сброса.
-			owner.Discard.Remove(id);
+			// Карта из сброса (временная копия): убираем запись из сброса или с кладбища.
+			(card.SourceGraveyard?.StoredCards ?? owner.Discard).Remove(id);
+			card.SourceGraveyard?.Heal(0); // Обновить число [N] на кладбище.
 		}
 
 		CreateCard(id, owner, owner.Hand);
@@ -67,7 +74,7 @@ public partial class TestBattle
 	public async void TapAnotherEnemyOnLane(Card attacker, Card target)
 	{
 		List<Card> candidates = LaneOf(target).Creatures
-			.Where(c => c != target && c.Player != attacker.Player && !c.IsTapped)
+			.Where(c => c != target && c.Player != attacker.Player && !c.IsTapped && CanBeTargetedBy(c, attacker.Player))
 			.ToList();
 		if (candidates.Count == 0)
 			return;
@@ -88,24 +95,39 @@ public partial class TestBattle
 			.Where(c => c.Data.Has(CardTag.Human) && c.Data.Cost.Sum(m => m.Amount) > c.CostDiscount)
 			.ToList();
 
-		var options = new List<string> { "Получить 1 золото" };
-		if (humans.Count > 0)
-			options.Add("Оплатить 1 стоимости Человека в руке");
+		// Варианты собираем списком и сравниваем по тексту: «скидка Человеку» есть не всегда,
+		// поэтому номер варианта не годится — у «Взять карту» он был бы то 1, то 2.
+		const string gold = "Получить 1 золото";
+		const string discount = "Оплатить 1 стоимости Человека в руке";
+		const string draw = "Взять карту";
 
-		int choice = options.Count == 1 ? 0 : await ChooseAsync(player, "«Подношение»: выберите эффект", options);
-		if (choice == 0)
+		var options = new List<string> { gold };
+		if (humans.Count > 0)
+			options.Add(discount);
+		options.Add(draw);
+
+		string picked = options[await ChooseAsync(player, "«Откупорить»: выберите эффект", options)];
+		if (picked == gold)
 		{
 			player.AddMana(ManaType.Gold, 1);
 		}
-		else
+		else if (picked == discount)
 		{
 			int index = humans.Count == 1 ? 0 : await ChooseAsync(player, "Какому Человеку уменьшить цену?", Names(humans));
 			humans[index].CostDiscount++;
 		}
+		else
+		{
+			// С Бароном Субботой игрок сам выберет: колода или подконтрольный сброс.
+			await DrawCardsAsync(player, 1);
+		}
 
 		AfterAsyncEffect();
 	}
-
+	
+	/// <summary>Сколько существ умерло в этом ходу. Использует способность Печи.</summary>
+	public int CreaturesDiedThisTurn => _creaturesDiedThisTurn;
+	
 	/// <summary>Гадство: один из трёх эффектов на выбор.</summary>
 	public async void ResolveNastiness(PlayerState player)
 	{
@@ -124,7 +146,7 @@ public partial class TestBattle
 		}
 		else if (effect == 1)
 		{
-			CardType[] types = [CardType.Creature, CardType.Enchantment, CardType.Equipment, CardType.Advantage];
+			CardType[] types = [CardType.Creature, CardType.Enchantment, CardType.Equipment, CardType.Advantage, CardType.Building];
 			CardType type = types[await ChooseAsync(player, "Тип карты для жертвы", types.Select(t => t.ToRussian()).ToList())];
 
 			List<Card> controlled = CardsInPlay(opponent).Where(c => c.Data.Is(type)).ToList();
@@ -141,7 +163,10 @@ public partial class TestBattle
 		}
 		else
 		{
-			List<Card> recent = CardsInPlay(opponent).Where(c => c.PlayedPhase == _phaseCounter - 1).ToList();
+			// Порчеустойчивое существо целью «Гадства» не выбрать.
+			List<Card> recent = CardsInPlay(opponent)
+				.Where(c => c.PlayedPhase == _phaseCounter - 1 && CanBeTargetedBy(c, player))
+				.ToList();
 			if (recent.Count > 0)
 			{
 				int index = recent.Count == 1 ? 0 : await ChooseAsync(player, "Какую карту вернуть?", Names(recent));
@@ -158,7 +183,45 @@ public partial class TestBattle
 
 		AfterAsyncEffect();
 	}
+	
+	public async void WishGoldenFish(Card source, PlayerState player)
+	{   
+		int effect = await ChooseAsync(player, "«Желание»: выберите эффект",
+		[
+			"Возьмите 4 карты",
+			"Выберите 1 тип карты. Вы получаете 3 карты выбранного типа из вашей колоды.",
+			"Вы получаете 10 золота",
+		]);
+		if (effect == 0)
+		{
+			await DrawCardsAsync(player, 4);
+		}
+		if (effect == 1)
+		{
+			CardType[] types = [CardType.Creature, CardType.Enchantment, CardType.Equipment, CardType.Advantage, CardType.Building, CardType.Payment, CardType.Spell];
+			CardType type = types[await ChooseAsync(player, "Тип карты для желания", types.Select(t => t.ToRussian()).ToList())];
+			TakeFromDeck(player, type, 2);
+		}
+		else
+		{
+			player.AddMana(ManaType.Gold, 10);
+		}
+		SendToDeckAndShuffle(source);
+		AfterAsyncEffect();
+	}
+	/// <summary>Постоянный дебафф до конца матча (Печь пламенеющих сердец).</summary>
+	public void FadingAway(Card card, int attack, int defense, int health) =>
+		card.AddBonus(-attack, -defense, -health);
 
+	/// <summary>Пожертвовать существо по активируемой способности «Жертвоприношение».</summary>
+	public void SacrificeForAbility(Card target)
+	{
+		if (!IsInstanceValid(target) || !AllCreatures.Contains(target))
+			return;
+
+		Sacrifice(target);
+		AfterAsyncEffect(); // CleanupDead + RefreshView
+	}
 	/// <summary>Множественный взор: подсмотреть карты оппонента и сбросить из его руки карты выбранного типа.</summary>
 	public async void ResolveMultiGaze(PlayerState player)
 	{
@@ -187,7 +250,7 @@ public partial class TestBattle
 
 	private void ShowGazeResult(PlayerState opponent, int fromHand, int fromDeck, CardType type, int discardedCount, List<string> seenIds)
 	{
-		_viewedDiscardOwner = null;
+		_viewedPile = null;
 		_discardView.Open($"Увидено у {opponent.Name}: из руки {fromHand}, из колоды {fromDeck}. "
 			+ $"Сброшено «{type.ToRussian()}»: {discardedCount}", seenIds, CardScene, opponent);
 	}
@@ -234,23 +297,81 @@ public partial class TestBattle
 			Card token = CreateCard(id, player, player.Hand);
 			token.PlayedPhase = _phaseCounter;
 			PlaceOnLane(token, lane);
+			token.SetPreparing(player);
 		}
 	}
-
+	
+	/// <summary>Люди под контролем игрока, кроме героев. Используется для «Обращения».</summary>
+	public int NonHeroHumansControlledBy(PlayerState player) =>
+		AllCreatures.Count(c => c.Player == player && c.Data.Has(CardTag.Human) && !c.IsHero);
+	
 	public int HumansControlledBy(PlayerState player) => AllCreatures.Count(c => c.Player == player && c.Data.Has(CardTag.Human));
 
 	/// <summary>Взять из колоды случайную карту нужного типа (Аскет — преимущество). Нет такой — ничего.</summary>
-	public void TakeFromDeck(PlayerState player, CardType type)
+	public void TakeFromDeck(PlayerState player, CardType type, int count)
 	{
-		List<string> matching = player.Deck.Where(id => CardsData.Get(id).Is(type)).ToList();
-		if (matching.Count == 0)
-			return;
+		for (int i = 0; i < count; i++)
+		{
+			List<string> matching = player.Deck.Where(id => CardsData.Get(id).Is(type)).ToList();
+			if (matching.Count == 0)
+				return;
 
-		string id = matching[_rng.Next(matching.Count)];
-		player.Deck.Remove(id);
-		CreateCard(id, player, player.Hand);
+			string id = matching[_rng.Next(matching.Count)];
+			player.Deck.Remove(id);
+			CreateCard(id, player, player.Hand);
+		}
 	}
+	/// <summary>
+	/// Визирь, «Месса»: уничтожить карту оплаты из сброса и получить 2 веры.
+	/// Все карты оплаты равны по награде, но типы различаются (для Elemental Drain),
+	/// поэтому при нескольких — игрок сам выбирает.
+	/// </summary>
+	public async void VizierDestroyPaymentForFaith(PlayerState player)
+	{
+		List<string> payments = player.Discard.Where(id => CardsData.Get(id).IsPayment).ToList();
+		if (payments.Count == 0) return;
 
+		string toDestroy;
+		if (payments.Count == 1)
+		{
+			toDestroy = payments[0];
+		}
+		else
+		{
+			var labels = payments.Select(id => CardsData.Get(id).Name).ToList();
+			int index = await ChooseAsync(player, "«Месса»: какую карту оплаты уничтожить?", labels);
+			toDestroy = payments[index];
+		}
+
+		player.Discard.Remove(toDestroy);
+		player.AddMana(ManaType.Faith, 2);
+		AfterAsyncEffect();
+	}
+	/// <summary>
+	/// Визирь, «Обращение»: превратить не-геройского человека в Ассасина.
+	/// Setup сохраняет Node, слот на линии, привязки и OwnerPlayer.
+	/// </summary>
+	public void TurnIntoAssassin(Card target)
+	{
+		if (!IsInstanceValid(target) || !target.IsCreature) return;
+		if (!target.Data.Has(CardTag.Human) || target.IsHero) return;
+		
+		target.Setup("assassin");
+		if (target.BonusHealth > 0)
+			target.Heal(target.BonusHealth);
+
+		RefreshView();
+	}
+	/// <summary>Визирь, «Призыв»: случайный человек из колоды в руку.</summary>
+	public void TakeRandomHumanFromDeck(PlayerState player)
+	{
+		List<string> humans = player.Deck.Where(id => CardsData.Get(id).Has(CardTag.Human)).ToList();
+		if (humans.Count == 0) return;
+
+		string picked = humans[_rng.Next(humans.Count)];
+		player.Deck.Remove(picked);
+		CreateCard(picked, player, player.Hand);
+	}
 	/// <summary>Элементалист: игрок выбирает, какую элементальную ману получить.</summary>
 	public async void GainChosenElementalMana(PlayerState player)
 	{
@@ -288,12 +409,72 @@ public partial class TestBattle
 			player.Mana[mana] -= ElementalSummonCost;
 			Card elemental = CreateCard(elementalId, player, player.Hand);
 			elemental.PlayedPhase = _phaseCounter;
+			elemental.MarkAsToken();
 			PlaceOnLane(elemental, lane);
+			elemental.SetPreparing(player);
 		}
 
 		AfterAsyncEffect();
 	}
+	/// <summary>
+	/// Удалить карту из игры: убрать с поля и НЕ положить в сброс.
+	/// Если цель — привязка: открепить от хоста и Free().
+	/// Если существо с привязками — снаряжение падает на линию, чары уходят в сброс (как при смерти).
+	/// </summary>
+	public void ExileTarget(Card target)
+	{
+		if (!IsInstanceValid(target)) return;
 
+		// Привязка (чары/снаряжение)?
+		Card host = AllCreatures.FirstOrDefault(c => c.Attachments.Contains(target));
+		if (host != null)
+		{
+			host.Detach(target);
+			target.Free();          // не в дереве, Free() сразу
+			RefreshView();
+			return;
+		}
+
+		// На линии: привязки существа обрабатываем как при смерти.
+		Lane lane = LaneOf(target);
+		if (lane != null)
+		{
+			foreach (Card attachment in target.Attachments.ToList())
+			{
+				target.Detach(attachment);
+				if (attachment.Data.Is(CardType.Equipment))
+					lane.Cards.AddChild(attachment);
+				else
+					SendToDiscard(attachment);
+			}
+		}
+
+		target.GetParent()?.RemoveChild(target);
+		target.QueueFree();
+		RefreshView();
+	}
+
+	/// <summary>
+	/// Снять свойства. Для героя — одно случайное активируемое (OnActivated != null).
+	/// Для остальных — все способности.
+	/// </summary>
+	public void StripAbilities(Card target)
+	{
+		if (!IsInstanceValid(target)) return;
+
+		if (target.IsHero)
+		{
+			var activatable = target.Abilities.Where(a => a.OnActivated != null).ToList();
+			if (activatable.Count > 0)
+				target.StripAbility(activatable[_rng.Next(activatable.Count)].Id);
+		}
+		else
+		{
+			target.StripAllAbilities();
+		}
+
+		RefreshView();
+	}
 	/// <summary>
 	/// Голод: перед концом хода каждое голодное существо игрока требует плату.
 	/// Не срабатывает, если в этом ходу умерло хоть одно существо.
@@ -304,7 +485,8 @@ public partial class TestBattle
 
 		foreach (Card creature in AllCreatures.Where(c => c.Player == player && c.HasAny(a => a.Hunger)).ToList())
 		{
-			if (_deathLanesThisTurn.Count > 0 || creature.IsDead)
+			// Подготовка отменяет голод (только голод: Водный Элементаль теряет здоровье как обычно).
+			if (_deathLanesThisTurn.Count > 0 || creature.IsDead || creature.IsPreparing)
 				continue;
 
 			List<string> exilable = Players.SelectMany(p => p.Discard.Select(id => (Owner: p, Id: id)))
@@ -358,7 +540,154 @@ public partial class TestBattle
 			}
 		}
 	}
+	/// <summary>
+	/// Убрать карту с поля и замешать её в колоду владельца (Золотая рыбка после «Желания»).
+	/// Обрабатывает привязки как ReturnToHand: снаряжение падает на линию, чары в сброс.
+	/// </summary>
+	public void SendToDeckAndShuffle(Card card)
+	{
+		if (!IsInstanceValid(card)) return;
 
+		PlayerState owner = card.OwnerPlayer ?? card.Player;
+		if (owner == null) return;
+
+		string id = card.Data.DiscardAsId ?? card.Data.Id;
+		Lane lane = LaneOf(card);
+
+		// Освободить привязки (как при уходе с поля).
+		foreach (Card occupant in Occupants(card).ToList())
+			occupant.SetInBuilding(null);
+
+		if (lane != null)
+		{
+			foreach (Card attachment in card.Attachments.ToList())
+			{
+				card.Detach(attachment);
+				if (attachment.Data.Is(CardType.Equipment))
+					lane.Cards.AddChild(attachment);
+				else
+					SendToDiscard(attachment);
+			}
+		}
+
+		if (card.IsInsideTree())
+		{
+			card.GetParent()?.RemoveChild(card);
+			card.QueueFree();
+		}
+
+		// Замешать в колоду.
+		owner.Deck.Add(id);
+		for (int i = owner.Deck.Count - 1; i > 0; i--)
+		{
+			int j = _rng.Next(i + 1);
+			(owner.Deck[i], owner.Deck[j]) = (owner.Deck[j], owner.Deck[i]);
+		}
+
+		UpdateBuildingOwners();
+		RefreshView();
+	}
+	
+	/// <summary>Существо отступило: срабатывают OnRetreatTriggered у него и у его чар/снаряжения.</summary>
+	public void FireRetreatTriggered(Card creature)
+	{
+		foreach (AbilityData ability in creature.Abilities)
+			ability.OnRetreatTriggered?.Invoke(Context(creature, creature.Player, creature));
+		foreach (Card attachment in creature.Attachments)
+			foreach (AbilityData ability in attachment.Abilities)
+				ability.OnRetreatTriggered?.Invoke(Context(attachment, attachment.Player, creature));
+	}
+
+	/// <summary>Существо атаковало, не повернувшись (Бдительность): срабатывают OnVigilanceTriggered.</summary>
+	public void FireVigilanceTriggered(Card attacker)
+	{
+		foreach (AbilityData ability in attacker.Abilities)
+			ability.OnVigilanceTriggered?.Invoke(Context(attacker, attacker.Player, attacker));
+		foreach (Card attachment in attacker.Attachments)
+			foreach (AbilityData ability in attachment.Abilities)
+				ability.OnVigilanceTriggered?.Invoke(Context(attachment, attachment.Player, attacker));
+	}
+	/// <summary>+1/+1 до конца хода (Пламенная танцовщица).</summary>
+	public void AddTempBonus(Card card, int attack, int defense) => card.AddTempBonus(attack, defense);
+
+	/// <summary>
+	/// Карта — огненное заклинание/чара. Огненное, если:
+	///   • у карты в цене явно есть огонь, ИЛИ
+	///   • карта нейтральная (все части цены — «любая», или цена пустая)
+	///     и у игрока есть аура «нейтральные = огненные».
+	/// </summary>
+	public bool IsFireSpellOrEnchantment(Card card, PlayerState player)
+	{
+		if (!card.Data.Is(CardType.Spell) && !card.Data.Is(CardType.Enchantment))
+			return false;
+
+		if (card.Data.Cost.Any(c => c.Types.Contains(ManaType.Fire)))
+			return true;
+
+		bool neutral = card.Data.Cost.Length == 0
+			|| card.Data.Cost.All(c => c.Types.SequenceEqual(ManaTypeExtensions.AllTypes));
+		if (!neutral) return false;
+
+		return AllCreatures.Any(c => c.Player == player && c.HasAny(a => a.NeutralSpellsAreFire));
+	}
+	/// <summary>Хоровод нериад: затасовать все водяные карты из сброса в колоду.</summary>
+	public void ShuffleWaterFromDiscard(PlayerState player)
+	{
+		List<string> waterCards = player.Discard.Where(id => CardsData.Get(id).IsWaterCard).ToList();
+		if (waterCards.Count == 0) return;
+
+		foreach (string id in waterCards)
+			player.Discard.Remove(id);
+
+		player.Deck.AddRange(waterCards);
+		for (int i = player.Deck.Count - 1; i > 0; i--)
+		{
+			int j = _rng.Next(i + 1);
+			(player.Deck[i], player.Deck[j]) = (player.Deck[j], player.Deck[i]);
+		}
+
+		RefreshView();
+	}
+
+	/// <summary>
+	/// Снежная лавина: удалить все водяные карты из сброса и нанести X урона всем существам на линии.
+	/// X = число удалённых карт. Если 0 — урона нет, но карта всё равно разыграна.
+	/// </summary>
+	public void ResolveSnowAvalanche(PlayerState player, Lane lane)
+	{
+		if (lane == null) return;
+
+		List<string> waterCards = player.Discard.Where(id => CardsData.Get(id).IsWaterCard).ToList();
+		foreach (string id in waterCards)
+			player.Discard.Remove(id);
+
+		int x = waterCards.Count;
+		if (x > 0)
+		{
+			foreach (Card creature in lane.Creatures.ToList())
+				ApplyDamage(creature, x, null);
+		}
+
+		AfterAsyncEffect();
+	}
+	/// <summary>
+	/// Бритва Акаме: зафиксировать текущие атаку/защиту, обменять их как бонусы, затем снять свойства.
+	/// Пара «атака↔защита» фиксируется до снятия способностей (Фанатики и т.п. уже учтены).
+	/// </summary>
+	public void EquipAkameBlade(Card target)
+	{
+		if (!IsInstanceValid(target) || !target.IsCreature) return;
+
+		// 1. Снимок значений до снятия способностей.
+		int atk = target.Attack;
+		int def = target.Defense;
+
+		// 2. Бонусы: к атаке — защита, к защите — атака.
+		target.AddBonus(attack: def, defense: atk, health: 0);
+
+		// 3. Снять свойства (как «Размытие»): у героев — одно случайное активируемое, у остальных — все.
+		StripAbilities(target);
+	}
 	// ───────────── Вспомогательное ─────────────
 
 	/// <summary>Все карты игрока в игре: существа на линиях, преимущества, прикреплённые и выпавшие карты.</summary>
@@ -373,7 +702,8 @@ public partial class TestBattle
 	/// <summary>Пожертвовать карту: существо погибает, остальное уходит в сброс.</summary>
 	private void Sacrifice(Card card)
 	{
-		if (card.IsCreature && LaneOf(card) != null)
+		// Существо погибает, здание рушится (прочность 0) — оба уберёт CleanupDead.
+		if ((card.IsCreature || card.IsBuilding) && LaneOf(card) != null)
 		{
 			Kill(card);
 			return;

@@ -18,12 +18,21 @@ public partial class DiscardView : Control
 
 	private Label _title;
 	private GridContainer _cards;
+	private ScrollContainer _scroll;
 	private Button _takeRandomButton;
 
 	public override void _Ready()
 	{
 		_title = GetNode<Label>("Center/Panel/Column/Title");
 		_cards = GetNode<GridContainer>("Center/Panel/Column/Scroll/Cards");
+
+		// Видно сразу только DeckViewRows рядов по DeckViewColumns карт, остальное — прокруткой.
+		// Высота ряда: карта (84) + промежуток между рядами из сцены.
+		int gap = _cards.GetThemeConstant("v_separation");
+		_cards.Columns = TextLimits.DeckViewColumns;
+		_scroll = GetNode<ScrollContainer>("Center/Panel/Column/Scroll");
+		_scroll.CustomMinimumSize =
+			new Vector2(0, TextLimits.DeckViewRows * (84 + gap) - gap);
 		_takeRandomButton = GetNode<Button>("Center/Panel/Column/Buttons/TakeRandomButton");
 
 		GetNode<Button>("Center/Panel/Column/Buttons/CloseButton").Pressed += Close;
@@ -62,6 +71,7 @@ public partial class DiscardView : Control
 			_cards.AddChild(card);
 		}
 
+		_scroll.ScrollVertical = 0; // Каждое открытие — с первого ряда.
 		Show();
 	}
 
