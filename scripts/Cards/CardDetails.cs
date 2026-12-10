@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using Godot;
 
 namespace CardGame;
@@ -14,7 +15,9 @@ public partial class CardDetails : Control
 	/// <summary>Игрок нажал кнопку активации способности abilityId этой карты.</summary>
 	[Signal]
 	public delegate void ActivateRequestedEventHandler(Card card, string abilityId);
-
+	/// <summary>Игрок нажал «Снять снаряжение» в подробностях надетой карты.</summary>
+	[Signal]
+	public delegate void UnequipRequestedEventHandler(Card attachment);
 	private Card _card;
 	private VBoxContainer _activations;
 	private TextureRect _image;
@@ -65,7 +68,7 @@ public partial class CardDetails : Control
 	/// Показать окно для карты. activatable — способности, которые сейчас можно активировать:
 	/// для каждой появится своя кнопка.
 	/// </summary>
-	public void Open(Card card, IEnumerable<AbilityData> activatable = null)
+	public void Open(Card card, IEnumerable<AbilityData> activatable = null, bool canUnequip = false)
 	{
 		_card = card;
 		CardData data = card.Data;
@@ -127,6 +130,7 @@ public partial class CardDetails : Control
 		FitScroll(_descriptionScroll, _description, TextLimits.MaxHeightDetailsDescription);
 
 		FillActivations(activatable ?? []);
+		FillUnequip(card, canUnequip);
 		FillGlossary(card);
 		Show();
 	}
@@ -171,7 +175,32 @@ public partial class CardDetails : Control
 			text += $" или {alt}";
 		return text;
 	}
+	private void FillUnequip(Card card, bool canUnequip)
+	{
+		if (!card.Data.Is(CardType.Equipment) || card.HostCard == null)
+			return;
 
+		if (card.IsCursed)
+		{
+			var label = new Label { Text = "Проклято: снять нельзя." };
+			label.AddThemeColorOverride("font_color", new Color(0.75f, 0.55f, 0.55f));
+			_activations.AddChild(label);
+			return;
+		}
+
+		if (!canUnequip) return;
+
+		var button = new Button { Text = "Снять снаряжение" };
+		button.Pressed += () => OnUnequipPressed(card);
+		_activations.AddChild(button);
+	}
+
+	private void OnUnequipPressed(Card attachment)
+	{
+		Close();
+		EmitSignal(SignalName.UnequipRequested, attachment);
+	}
+	
 	private void FillActivations(IEnumerable<AbilityData> abilities)
 	{
 		foreach (Node child in _activations.GetChildren())

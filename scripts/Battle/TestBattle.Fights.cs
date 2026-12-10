@@ -25,10 +25,25 @@ public partial class TestBattle
 	/// </summary>
 	private void ResolveFights()
 	{
+		// Атаки могли стать невалидными (телепорт, обездвиживание) — отменяем до расчёта.
+		foreach (Attack attack in _attacks.ToList())
+		{
+			if (IsAttackStillValid(attack)) continue;
+			_attacks.Remove(attack);
+			if (attack.TappedAttacker && IsInstanceValid(attack.Attacker) && !attack.Attacker.IsDead)
+				attack.Attacker.SetTapped(false);
+			if (!_attacks.Any(a => a.Attacker == attack.Attacker))
+				ReturnToSlotBeforeAttack(attack.Attacker);
+		}
 		var retreated = new HashSet<Card>();
 		foreach (Attack attack in _attacks.Where(a => !a.IsDefended && a.TargetCard is { IsCreature: true }))
 		{
 			Card target = attack.TargetCard;
+			
+			// Полёт и скорость аннулируют отступление: если цель без защитника атакует хоть один такой нападающий, она не отходит.
+			if (_attacks.Any(a => a.TargetCard == target && !a.IsDefended && AttackRange(a.Attacker) > 1))
+				continue;
+				
 			if (retreated.Contains(target) || (target.HasRetreat && TryRetreat(target)))
 			{
 				retreated.Add(target);
@@ -94,25 +109,30 @@ public partial class TestBattle
 
 		CleanupDead();
 
+		var movedMulti = new HashSet<Card>();
+
 		// Перемещаем после уборки погибших: только тогда видно, кто выжил.
 		foreach (Attack attack in _attacks)
 		{
 			Card attacker = attack.Attacker;
-			if (attacker.IsDead || _attacks.Count(a => a.Attacker == attacker) > 1)
-				continue; // Нападавший на несколько целей остаётся на месте.
+			if (attacker.IsDead)
+				continue;
 
-			// Из здания выходят, добив существо (без защитника) или «нападением» на линию —
-			// свою или соседнюю. Если выход заблокировали и защитник выжил, существо остаётся внутри.
+			if (_attacks.Count(a => a.Attacker == attacker) > 1)
+			{
+				if (movedMulti.Add(attacker))
+					MoveAfterMultiAttack(attacker);
+				continue;
+			}
+
+			// Существо, напавшее из здания, автоматически из него выходит:
+			// если нападение должно привести на линию цели (добило существо, атаковало линию) — идёт туда;
+			// иначе (не добило, защитник выжил) остаётся на линии здания — соседней с целью.
 			if (attacker.InBuilding != null)
 			{
-				bool killed = !attack.IsDefended && attack.TargetCard is { IsCreature: true, IsDead: true };
-				bool leaves = attack.TargetCard == null && attack.EnterTarget == null && ShouldMoveToTarget(attack);
-				if (killed || leaves)
-				{
-					attacker.SetInBuilding(null);
-					PlaceOnLane(attacker, attack.TargetLane);
-					UpdateBuildingOwners();
-				}
+				attacker.SetInBuilding(null);
+				PlaceOnLane(attacker, ShouldMoveToTarget(attack) ? attack.TargetLane : attack.OriginLane);
+				UpdateBuildingOwners();
 				continue;
 			}
 
@@ -157,7 +177,44 @@ public partial class TestBattle
 
 		return [.. victims, target];
 	}
+	/// <summary>
+	/// Перемещение после нападения на несколько целей:
+	///   • добил хотя бы одну (или цель отступила) — встаёт на линию самой дальней из таких целей;
+	///   • никого не добил — подходит к самой дальней цели, как при скорости и полёте (ApproachTarget).
+	/// Внутри здания остаётся, если никого не добил; добив, выходит на линию добитой цели.
+	/// </summary>
+	private void MoveAfterMultiAttack(Card attacker)
+	{
+		List<Attack> attacks = _attacks.Where(a => a.Attacker == attacker).ToList();
+		int origin = attacks[0].OriginLane.Row;
+		int Distance(Attack a) => Math.Abs(a.TargetLane.Row - origin);
 
+		Attack farthestKill = attacks.Where(ShouldMoveToTarget).OrderByDescending(Distance).FirstOrDefault();
+		if (attacker.InBuilding != null)
+		{
+			// Напало из здания — выходит. Добило кого-то — уже ушло на линию добитой цели выше.
+			// Никого не добило — остаётся на линии здания, соседней с целями.
+			attacker.SetInBuilding(null);
+			PlaceOnLane(attacker, attacks[0].OriginLane);
+			UpdateBuildingOwners();
+			return;
+		}
+		if (farthestKill != null)
+		{
+			bool wasInBuilding = attacker.InBuilding != null;
+			if (wasInBuilding)
+				attacker.SetInBuilding(null);
+			PlaceOnLane(attacker, farthestKill.TargetLane);
+			if (wasInBuilding)
+				UpdateBuildingOwners();
+			return;
+		}
+
+		if (attacker.InBuilding != null)
+			return;
+
+		ApproachTarget(attacks.OrderByDescending(Distance).First());
+	}
 	/// <summary>
 	/// Распределить урон amount от source по victims по порядку: каждому столько, сколько нужно, чтобы его убить,
 	/// остаток — следующему. Последний получает всё, что осталось.

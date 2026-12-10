@@ -23,7 +23,7 @@ public static class AbilitiesData
 			Id = RetreatId,
 			Name = "Отступление",
 			Description = "Когда на существо нападают, в начале схватки оно вместо боя отходит на 1 линию назад. "
-				+ "Не срабатывает, если существо защищало другое.",
+				+ "Не срабатывает, если существо защищало другое, а также если нападающий обладает полётом или скоростью.",
 			// Логика в TestBattle.ResolveFights: срабатывает в бою, а не при розыгрыше.
 			Retreat = true,
 		},
@@ -104,7 +104,7 @@ public static class AbilitiesData
 			Description = "1 вера: обратите человека под вашим контролем в ассасина.",
 			ActivationCost = [new ManaCost(1, ManaType.Faith)],
 			ActivationTarget = ActivationTarget.FriendlyHumanCreature,
-			ActivationCondition = ctx => ctx.Battle.NonHeroHumansControlledBy(ctx.Player) > 0,
+			ActivationCondition = ctx => ctx.Battle.TurnableHumansControlledBy(ctx.Player) > 0,
 			OnActivated = ctx => ctx.Battle.TurnIntoAssassin(ctx.Target),
 		},
 		new AbilityData
@@ -223,11 +223,12 @@ public static class AbilitiesData
 		{
 			Id = "ability_baron_control",
 			Name = "Хозяин кладбища",
-			Description = "1 тьма и поворот: до конца хода вы контролируете сброс (и кладбище) противника и можете "
-				+ "активировать свойства существ из любого сброса или кладбища, если это возможно.",
-			ActivationCost = [new ManaCost(1, ManaType.Darkness)],
+			Description = "поворот: до конца хода вы контролируете сброс (и кладбище) противника и можете "
+				+ "активировать свойства существ из любого сброса или кладбища, если это возможно. "
+				+ "Способности, создающие существ, так активировать нельзя. Способность с поворотом "
+				+ "можно использовать из сбросов только один раз для каждой карты за ход.",
 			ActivationTapsSelf = true,
-			OnActivated = ctx => ctx.Player.ControlsAllDiscards = true,
+			OnActivated = ctx => ctx.Battle.TakeControlOfDiscards(ctx.Player),
 		},
 
 		// ───────── Общие ключевые слова ─────────
@@ -286,9 +287,16 @@ public static class AbilitiesData
 		{
 			Id = "ability_fari_stun",
 			Name = "Пыльца",
-			Description = "Когда это существо нападает на другое существо, после схватки оглушите того, с кем оно билось.",
+			Description = "Когда это существо нападает на другое существо, после схватки оглушите того, с кем оно билось, "
+				+ "заставьте оппонента сбросить случайную карту и возьмите карту.",
 			GlossaryTerms = [Glossary.Stun],
 			StunsWhenAttacking = true,
+			OnAfterAttackFight = async ctx =>
+			{
+				ctx.Battle.DiscardRandomFromHand(ctx.Battle.OpponentOf(ctx.Player));
+				await ctx.Battle.DrawCardsAsync(ctx.Player, 1);
+				ctx.Battle.AfterAsyncEffect();
+			},
 		},
 		new AbilityData
 		{
@@ -298,7 +306,6 @@ public static class AbilitiesData
 			OnDamaged = ctx =>
 			{
 				PlayerState opponent = ctx.Battle.OpponentOf(ctx.Source.Player);
-				ctx.Battle.DiscardRandomFromHand(opponent);
 				ctx.Battle.DiscardRandomFromHand(opponent);
 			},
 		},
@@ -338,6 +345,26 @@ public static class AbilitiesData
 		},
 
 		// ───────── Чары ─────────
+		new AbilityData
+		{
+			Id = "ability_guardian_angel",
+			Name = "Ангел хранитель",
+			Description = "Создаёт Аватара ангела хранителя на той же линии. "
+				+ "Перенаправляет все заклинания, чары, атаки и направленные эффекты "
+				+ "с прикреплённого существа на аватара. "
+				+ "После смерти аватара эти чары замешиваются в колоду.",
+			OnPlayed = ctx => ctx.Battle.SpawnGuardianAngel(ctx.Source, ctx.Target),
+		},
+		new AbilityData
+		{
+			Id = "ability_blind",
+			Name = "Ослепление",
+			Description = "До конца хода целевое существо теряет половину своей атаки и защиты "
+				+ "(округлённую в большую сторону). Если оно атакует или стреляет в цель под контролем "
+				+ "наложившего, эта цель заменяется на другую случайную цель под контролем наложившего "
+				+ "в радиусе поражения. Такую атаку нельзя отменить.",
+			OnPlayed = ctx => ctx.Target.SetBlinded(ctx.Player),
+		},
 		new AbilityData
 		{
 			Id = "ability_serene_vision",
@@ -408,13 +435,15 @@ public static class AbilitiesData
 			Id = "ability_insomnia",
 			Name = "Бессоница",
 			Description = "Прикреплённое существо получает «Бдительность». "
-				+ "Каждый раз, когда это существо атакует, не поворачиваясь, нанесите ему 1 урона.",
+				+ "В конце каждой фазы разверните это существо, если оно повёрнуто. "
+				+ "Каждый раз, когда это свойство разворачивает существо, нанесите ему 1 урона и увеличьте урон на 1. "
+				+ "В начале фазы снабжения урон сбрасывается обратно до 1.",
 			Vigilance = true,
-			OnVigilanceTriggered = ctx => ctx.Battle.DealDamage(ctx.Target, 1),
+			UntapsAtPhaseEnd = true,
 		},
 
 		// ───────── Элементали ─────────
-		Shot("ability_shot_fire_elemental", damage: 5, distance: 1, selfDamage: 3),
+		Shot("ability_shot_fire_elemental", damage: 4, distance: 1, selfDamage: 2),
 		new AbilityData
 		{
 			Id = "ability_water_elemental",
@@ -432,8 +461,7 @@ public static class AbilitiesData
 		{
 			Id = "ability_earth_elemental",
 			Name = "Плодородие",
-			Description = "1 труд и поворот: получите 1 траву.",
-			ActivationLaborCost = 1,
+			Description = "поворот: получите 1 траву.",
 			ActivationTapsSelf = true,
 			OnActivated = ctx => ctx.Player.AddMana(ManaType.Grass, 1),
 		},
@@ -453,12 +481,39 @@ public static class AbilitiesData
 			Description = "1 тьма: создайте на той же линии полную изначальную копию этой карты.",
 			ActivationCost = [new ManaCost(1, ManaType.Darkness)],
 			OnActivated = ctx => ctx.Battle.CreateCopy(ctx.Source),
+			CreatesCreatures = true,
 		},
 		new AbilityData
 		{
 			Id = "ability_legion_as_enchantment",
 			Name = "Одержимость",
-			Description = "Можно разыграть как чары за 2 тьмы: бросьте карту на существо.",
+			Description = "Можно разыграть как чары за 2 тьмы: бросьте карту на существо. Прикреплённое существо получает +1/+1/+1 до конца матча. Если вы его не контролируете, "
+				+ "получите над ним контроль до конца хода.",
+		},
+		// ───────── Проклятый охотник / Проклятие белого вожака ─────────
+		new AbilityData
+		{
+			Id = "ability_cursed_hunter_upgrade",
+			Name = "Усиление",
+			Description = "Можно доплатить 1 ману любого типа, чтобы разыграть эту карту на вторую линию.",
+			UpgradeCost = [new ManaCost(1, ManaTypeExtensions.AllTypes)],
+			UpgradePlaysOnSecondLine = true,
+		},
+		new AbilityData
+		{
+			Id = "ability_cursed_hunter_transform",
+			Name = "Проклятие",
+			Description = "В начале следующей фазы того же типа, в которую карта разыграна, "
+				+ "превращается в «Проклятие белого вожака». Обратно — так же, в начале следующей такой же фазы.",
+			TransformToId = "white_wolf_curse",
+		},
+		new AbilityData
+		{
+			Id = "ability_wolf_curse_transform",
+			Name = "Обратное проклятие",
+			Description = "В начале следующей фазы того же типа, в которую случилась трансформация, "
+				+ "превращается обратно в «Проклятого охотника».",
+			TransformToId = "cursed_hunter",
 		},
 		new AbilityData
 		{
@@ -589,6 +644,15 @@ public static class AbilitiesData
 		// ───────── Заклинания и преимущества (набор 3) ─────────
 		new AbilityData
 		{
+			Id = "ability_falling_star",
+			Name = "Падающая звезда",
+			Description = "Играется автоматически в вашу следующую фазу трофеев после получения в руку. "
+				+ "Наносит повреждения, равные количеству маны света в вашем накопителе, "
+				+ "всем существам и зданиям на поле. Мана не тратится.",
+			OnPlayed = ctx => ctx.Battle.ResolveFallingStar(ctx.Player),
+		},
+		new AbilityData
+		{
 			Id = "ability_nastiness",
 			Name = "Гадство",
 			Description = "Выберите один эффект: противник сбрасывает 2 карты; противник жертвует карту выбранного вами типа, "
@@ -651,7 +715,7 @@ public static class AbilitiesData
 			Name = "Рост",
 			Description = "1 тьма: эта карта получает +1/+1/+2 до конца матча.",
 			ActivationCost = [new ManaCost(1, ManaType.Darkness)],
-			OnActivated = ctx => ctx.Battle.Buff(ctx.Source, attack: 1, defense: 1, health: 2),
+			OnActivated = ctx => ctx.Battle.Buff(ctx.Source, attack: 1, defense: 1, health: 1),
 		},
 
 		// ───────── Скавены ─────────
@@ -692,6 +756,7 @@ public static class AbilitiesData
 			Description = "1 тьма: создайте 1 крысу (1/1/1/0, Зверь) на линии этой карты.",
 			ActivationCost = [new ManaCost(1, ManaType.Darkness)],
 			OnActivated = ctx => ctx.Battle.CreateTokens("rat", 1, ctx.Player, ctx.Source),
+			CreatesCreatures = true,
 		},
 		Shot("ability_shot_seer", damage: 4, distance: 1, cost: [new ManaCost(2, ManaType.Darkness)],
 			extraCostPerLine: [new ManaCost(1, ManaType.Darkness)]),
@@ -786,10 +851,12 @@ public static class AbilitiesData
 		{
 			Id = "ability_elementalist_summon",
 			Name = "Призыв стихии",
-			Description = "3 одинаковые элементальные маны: создайте базового элементаля этого типа "
+			Description = "Поворот и 3 одинаковые элементальные маны: создайте базового элементаля этого типа "
 				+ "(огонь — Огненный, вода — Водный, свет — Воздушный, трава — Земляной).",
+			ActivationTapsSelf = true,
 			ActivationCondition = ctx => ctx.Battle.CanSummonElemental(ctx.Player),
 			OnActivated = ctx => ctx.Battle.SummonElemental(ctx.Source, ctx.Player),
+			CreatesCreatures = true,
 		},
 		
 		// ───────── Испепеление ─────────
@@ -849,6 +916,7 @@ public static class AbilitiesData
 				+ "Через 3 хода после надевания существо умирает.",
 			GlossaryTerms = [Glossary.Flight],
 			Flight = true,
+			Cursed = true, 
 			OnPlayed = ctx => ctx.Target.SetTurnsToDeath(3),
 		},
 		new AbilityData
@@ -858,6 +926,7 @@ public static class AbilitiesData
 			Description = "Прикреплённое существо получает бонус к атаке, равный его защите, "
 				+ "и бонус к защите, равный его атаке (значения фиксируются в момент надевания). "
 				+ "Также теряет все свойства (как от «Размытия»).",
+			Cursed = true, 
 			OnPlayed = ctx => ctx.Battle.EquipAkameBlade(ctx.Target),
 		},
 		// ───────── Здания ─────────
@@ -987,8 +1056,7 @@ public static class AbilitiesData
 		{
 			Id = "ability_lifeless_soil",
 			Name = "Скудость",
-			Description = "1 здоровье этой карты, 1 труд и поворот: получите 1 траву.",
-			ActivationLaborCost = 1,
+			Description = "1 здоровье этой карты, поворот: получите 1 траву.",
 			ActivationTapsSelf = true,
 			OnActivated = ctx =>
 			{
@@ -996,7 +1064,7 @@ public static class AbilitiesData
 				ctx.Player.AddMana(ManaType.Grass, 1);
 			},
 		},
-		Shot("ability_shot_extinguished_fire", damage: 2, distance: 1, selfDamage: 1),
+		Shot("ability_shot_extinguished_fire", damage: 2, distance: 1),
 
 		// По одной способности «дать ману» на каждый основной тип: ability_mana_fire и т.д.
 		.. ManaTypeExtensions.MainTypes.Select(GainMana),

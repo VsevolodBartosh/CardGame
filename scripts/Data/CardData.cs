@@ -149,16 +149,22 @@ public sealed class CardData
 	/// </summary>
 	public CostOption[] AlternativeCosts { get; init; } = [];
 		
-	/// <summary>
-	/// Стоимость усиления при розыгрыше из руки. Пусто — усиления нет.
-	/// Усиление — это отдельный вариант оплаты поверх обычной цены.
-	/// </summary>
-	public ManaCost[] UpgradeCost { get; init; } = [];
-	
-	/// <summary>
-	/// Если выбрано усиление — разыграть карту на вторую линию владельца (не спрашивая CanPlayOnSecondLine).
-	/// </summary>
-	public bool UpgradePlaysOnSecondLine { get; init; }
+	/// <summary>Стоимость усиления (агрегируется из AbilityIds).</summary>
+	public ManaCost[] UpgradeCost => AbilityIds
+		.Select(AbilitiesData.Get)
+		.SelectMany(a => a.UpgradeCost)
+		.ToArray();
+
+	/// <summary>Усиление разыгрывает карту на вторую линию (агрегируется из AbilityIds).</summary>
+	public bool UpgradePlaysOnSecondLine => AbilityIds
+		.Select(AbilitiesData.Get)
+		.Any(a => a.UpgradePlaysOnSecondLine);
+
+	/// <summary>В кого трансформируется карта (агрегируется из AbilityIds).</summary>
+	public string TransformToId => AbilityIds
+		.Select(AbilitiesData.Get)
+		.Select(a => a.TransformToId)
+		.FirstOrDefault(id => id != null);
 	
 	/// <summary>Сколько карт из руки нужно сбросить в добавок к цене (Трюк пиромана).</summary>
 	public int DiscardCost { get; init; }
@@ -171,7 +177,13 @@ public sealed class CardData
 
 	/// <summary>Заклинание после розыгрыша замешивается обратно в колоду, а не идёт в сброс.</summary>
 	public bool ReturnsToDeck { get; init; }
-
+	
+	/// <summary>
+	/// Разыгрывается автоматически в следующую фазу трофеев владельца после получения в руку.
+	/// Если карта так и не попала в руку (например, сгорела), ничего не происходит.
+	/// </summary>
+	public bool AutoPlayInNextTrophyPhase { get; init;} 
+	
 	/// <summary>
 	/// Зомби: при розыгрыше можно изгнать до стольких существ из своего сброса,
 	/// каждое уменьшает цену на 1 (первой части Cost).
@@ -195,12 +207,6 @@ public sealed class CardData
 
 	/// <summary>false — служебная карта, в драфт не попадает (например, «Легион (чары)»).</summary>
 	public bool InDraft { get; init; } = true;
-	
-	/// <summary>
-	/// В кого трансформируется карта в начале соответствующей фазы. null — не трансформируется.
-	/// Тип фазы запоминается в Card.TransformPhaseType в момент розыгрыша/предыдущей трансформации.
-	/// </summary>
-	public string TransformToId { get; init; }
 
 	/// <summary>Жетон (Крыса): создаётся способностями, в драфт не попадает, при смерти просто исчезает.</summary>
 	public bool IsToken { get; init; }

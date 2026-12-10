@@ -135,7 +135,16 @@ public partial class Card : Control
 
 	/// <summary>Здание, внутри которого стоит это существо. null — существо не в здании.</summary>
 	public Card InBuilding { get; private set; }
+	
+	/// <summary>Существо, к которому прикреплена эта карта (чары/снаряжение). null — не прикреплена.</summary>
+	public Card HostCard { get; private set; }
+	
+	/// <summary>Для чар «Ангел хранитель»: аватар, созданный этими чарами. null — не Ангел.</summary>
+	public Card GuardianAvatar { get; set; }
 
+	/// <summary>Для аватара: чары «Ангел хранитель», создавшие его. null — не аватар.</summary>
+	public Card LinkedEnchantment { get; set; }
+	
 	/// <summary>Существо внутри здания обведено серым (поверх обычной рамки цвета стороны).</summary>
 	public void SetInBuilding(Card building)
 	{
@@ -176,10 +185,14 @@ public partial class Card : Control
 	public IReadOnlyList<Card> Attachments => _attachments;
 
 	/// <summary>Атака с учётом прикреплённых карт, постоянных, временных и «живых» бонусов.</summary>
-	public int Attack => Data.Attack + BonusAttack + TempAttack + Dynamic.Attack
-		+ _attachments.SelectMany(a => a.Abilities).Sum(a => a.AttackBonus);
+	public int Attack => IsBlinded ? RawAttack / 2 : RawAttack;
 
-	public int Defense => Data.Defense + BonusDefense + TempDefense + Dynamic.Defense
+	private int RawAttack => Data.Attack + BonusAttack + TempAttack + Dynamic.Attack
+		+ _attachments.SelectMany(a => a.Abilities).Sum(a => a.AttackBonus);
+	
+	public int Defense => IsBlinded ? RawDefense / 2 : RawDefense;
+	
+	private int RawDefense => Data.Defense + BonusDefense + TempDefense + Dynamic.Defense
 		+ _attachments.SelectMany(a => a.Abilities).Sum(a => a.DefenseBonus);
 
 	public int Block => Data.Block + Dynamic.Block;
@@ -207,6 +220,11 @@ public partial class Card : Control
 	{
 		TempAttack = 0;
 		TempDefense = 0;
+		if (IsBlinded)
+		{
+			IsBlinded = false;
+			BlindedBy = null;
+		}
 		if (_tempAbilities.Count > 0)
 		{
 			_tempAbilities.Clear();
@@ -262,7 +280,26 @@ public partial class Card : Control
 		IsPoisoned = poisoned;
 		Refresh();
 	}
+	/// <summary>Ослепление до конца хода: теряет половину атаки и защиты, цель атак/выстрелов перенаправляется.</summary>
+	public bool IsBlinded { get; private set; }
 
+	/// <summary>Кто наложил Ослепление. Нужно для проверки «цель под контролем наложившего».</summary>
+	public PlayerState BlindedBy { get; private set; }
+
+	public void SetBlinded(PlayerState by)
+	{
+		IsBlinded = true;
+		BlindedBy = by;
+		Refresh();
+	}
+
+	public void ClearBlinded()
+	{
+		if (!IsBlinded) return;
+		IsBlinded = false;
+		BlindedBy = null;
+		Refresh();
+	}
 	/// <summary>Сколько раз существо поворачивали, чтобы оплатить труд.</summary>
 	public int LaborCount { get; set; }
 
@@ -303,6 +340,12 @@ public partial class Card : Control
 
 	/// <summary>Номер фазы, в которую карта вышла на поле (для «Гадства»).</summary>
 	public int PlayedPhase { get; set; } = -1;
+	
+	/// <summary>
+	/// Карта получена в руку и ждёт авто-розыгрыша в следующую фазу трофеев владельца.
+	/// true → при входе в трофеи владельца разыграется сама (Падающая звезда).
+	/// </summary>
+	public bool AutoPlayTrophyPending { get; set; }
 	
 	/// <summary>
 	/// Тип фазы, в начале которой произойдёт следующая трансформация.
@@ -352,6 +395,9 @@ public partial class Card : Control
 	}
 
 	public bool IsHero => Data.IsHero;
+	
+	/// <summary>Снаряжение проклятое: снять вручную нельзя (Крылья Икара, Бритва Акаме).</summary>
+	public bool IsCursed => HasAny(a => a.Cursed);
 	
 	/// <summary>
 	/// Суммарная стоимость карты в мане: Cost + LaborCost/2 (2 труда = 1 мана, с округлением вниз).
@@ -549,12 +595,14 @@ public partial class Card : Control
 	{
 		attachment.GetParent()?.RemoveChild(attachment);
 		_attachments.Add(attachment);
+		attachment.HostCard = this;
 		Refresh();
 	}
 
 	public void Detach(Card attachment)
 	{
 		_attachments.Remove(attachment);
+		attachment.HostCard = null;
 		Refresh();
 	}
 

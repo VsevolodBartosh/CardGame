@@ -157,7 +157,13 @@ public sealed class AbilityData
 
 	/// <summary>Нападение этого существа нельзя заблокировать.</summary>
 	public bool Unblockable { get; init; }
-
+	
+	/// <summary>
+	/// Проклятое снаряжение: пока надето, его нельзя снять с существа вручную.
+	/// Смерть хоста, возврат в руку и другие внешние эффекты работают как обычно.
+	/// </summary>
+	public bool Cursed { get; init; }
+	
 	/// <summary>Порчеустойчивость: не может быть целью вражеских заклинаний, чар и способностей (кроме выстрела).</summary>
 	public bool Hexproof { get; init; }
 
@@ -193,6 +199,12 @@ public sealed class AbilityData
 	public bool Retreat { get; init; }
 	
 	/// <summary>
+	/// Бессонница: в конце каждой фазы разворачивает существо, к которому прикреплена, если оно повёрнуто.
+	/// Каждый такой разворот наносит существу урон (1, 2, 3…), счётчик сбрасывается в снабжение.
+	/// </summary>
+	public bool UntapsAtPhaseEnd { get; init; }
+
+	/// <summary>
 	/// Бдительность: существо не поворачивается, когда атакует существо или здание.
 	/// </summary>
 	public bool Vigilance { get; init; }
@@ -208,6 +220,26 @@ public sealed class AbilityData
 	/// </summary>
 	public bool NeutralSpellsAreFire { get; init; }
 	
+	/// <summary>
+	/// Стоимость усиления при розыгрыше из руки. Пусто — усиления нет.
+	/// Усиление — отдельный вариант оплаты поверх обычной цены.
+	/// </summary>
+	public ManaCost[] UpgradeCost { get; init; } = [];
+
+	/// <summary>Если выбрано усиление — разыграть карту на вторую линию владельца.</summary>
+	public bool UpgradePlaysOnSecondLine { get; init; }
+
+	/// <summary>
+	/// В кого трансформируется карта в начале соответствующей фазы. null — не трансформируется.
+	/// </summary>
+	public string TransformToId { get; init; }
+	
+	/// <summary>
+	/// Способность создаёт новых существ (Легион, Крысиный выводок, Призыв стихии).
+	/// «Хозяин кладбища» не позволяет активировать такие способности из чужого сброса и кладбища.
+	/// </summary>
+	public bool CreatesCreatures { get; init; }
+
 	// ───────── Свойства зданий ─────────
 
 	/// <summary>Форпост: существ выбранного типа можно разыгрывать прямо внутрь, здание платит 1 ману их цены.</summary>
@@ -294,7 +326,8 @@ public sealed class AbilityData
 
 	/// <summary>
 	/// Можно активировать, пока карта лежит в сбросе (если игрок контролирует сброс).
-	/// Только для способностей без поворота и без привязки к месту на поле.
+	/// Способности с CreatesCreatures из сброса активировать нельзя. Способность с поворотом можно
+	/// использовать из сброса один раз за действие «Хозяина кладбища» (см. TestBattle._discardTapsUsed).
 	/// </summary>
 	public bool UsableFromDiscard { get; init; }
 

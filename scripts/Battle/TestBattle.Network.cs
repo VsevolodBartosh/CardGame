@@ -242,6 +242,10 @@ public partial class TestBattle
 				if (CardByNetId(I(0)) is { } source)
 					OnActivateRequested(source, c.Strings[0], fromDiscard: false);
 				break;
+			case "unequip":
+				if (CardByNetId(I(0)) is { } eq)
+					OnUnequipRequested(eq);
+				break;
 			case "activate_discard":
 			{
 				// Копия карты из сброса: живёт до конца оплаты способности.
@@ -342,6 +346,11 @@ public partial class TestBattle
 		else
 			Send(BattleCommand.WithStrings("activate_discard", [IndexOf(card.Player), card.SourceGraveyard?.NetId ?? -1],
 				card.Data.Id, abilityId));
+	}
+	private void UiUnequip(Card attachment)
+	{
+		if (!CanUnequip(attachment)) return;
+		Send(BattleCommand.Of("unequip", attachment.NetId));
 	}
 
 	private void UiLaneInput(Lane lane, InputEvent @event)

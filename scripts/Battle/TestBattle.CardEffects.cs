@@ -63,11 +63,25 @@ public partial class TestBattle
 		else
 		{
 			// Карта из сброса (временная копия): убираем запись из сброса или с кладбища.
-			(card.SourceGraveyard?.StoredCards ?? owner.Discard).Remove(id);
-			card.SourceGraveyard?.Heal(0); // Обновить число [N] на кладбище.
+			RemoveFromPile(card);
 		}
 
 		CreateCard(id, owner, owner.Hand);
+	}
+
+	/// <summary>Карта — временная копия из сброса или кладбища (она не стоит на поле, в дереве её нет).</summary>
+	private static bool IsDiscardCopy(Card card) => IsInstanceValid(card) && !card.IsInsideTree();
+
+	/// <summary>
+	/// Убрать запись копии из сброса её хозяина или с кладбища. Используют эффекты, которые
+	/// уводят карту из сброса насовсем: в руку, в колоду или в изгнание.
+	/// </summary>
+	private static void RemoveFromPile(Card card)
+	{
+		PlayerState owner = card.OwnerPlayer ?? card.Player;
+		string id = card.Data.DiscardAsId ?? card.Data.Id;
+		(card.SourceGraveyard?.StoredCards ?? owner.Discard).Remove(id);
+		card.SourceGraveyard?.Heal(0); // Обновить число [N] на кладбище.
 	}
 
 	/// <summary>Воздушный Элементаль: повернуть ещё одно вражеское существо на линии цели.</summary>
@@ -185,11 +199,19 @@ public partial class TestBattle
 	}
 	
 	public async void WishGoldenFish(Card source, PlayerState player)
-	{   
+	{
+		// Временная копия из сброса освобождается сразу после вызова способности, то есть ещё до конца await.
+		// Поэтому всё нужное берём заранее; запись из сброса (кладбища) убираем сразу: оплата уже прошла.
+		PlayerState deckOwner = source.OwnerPlayer ?? source.Player;
+		string cardId = source.Data.DiscardAsId ?? source.Data.Id;
+		bool fromPile = IsDiscardCopy(source);
+		if (fromPile)
+			RemoveFromPile(source);
+
 		int effect = await ChooseAsync(player, "«Желание»: выберите эффект",
 		[
 			"Возьмите 4 карты",
-			"Выберите 1 тип карты. Вы получаете 3 карты выбранного типа из вашей колоды.",
+			"Выберите 1 тип карты. Вы получаете 2 карты выбранного типа из вашей колоды.",
 			"Вы получаете 10 золота",
 		]);
 		if (effect == 0)
@@ -206,7 +228,16 @@ public partial class TestBattle
 		{
 			player.AddMana(ManaType.Gold, 10);
 		}
-		SendToDeckAndShuffle(source);
+		// Из сброса: в колоду своего хозяина, а не того, кто активировал. С поля: как раньше, в колоду активировавшего.
+		if (fromPile)
+		{
+			ShuffleIntoDeck(deckOwner, cardId);
+			RefreshView();
+		}
+		else
+		{
+			SendToDeckAndShuffle(source, player);
+		}
 		AfterAsyncEffect();
 	}
 	/// <summary>Постоянный дебафф до конца матча (Печь пламенеющих сердец).</summary>
@@ -303,10 +334,19 @@ public partial class TestBattle
 	
 	/// <summary>Люди под контролем игрока, кроме героев. Используется для «Обращения».</summary>
 	public int NonHeroHumansControlledBy(PlayerState player) =>
-		AllCreatures.Count(c => c.Player == player && c.Data.Has(CardTag.Human) && !c.IsHero);
+		AllCreatures.Count(c => c.Player == player && c.Data.Has(CardTag.Human) && !c.IsHero );
 	
 	public int HumansControlledBy(PlayerState player) => AllCreatures.Count(c => c.Player == player && c.Data.Has(CardTag.Human));
-
+	
+	public static bool CanBeTurnedIntoAssassin(Card card) =>
+		card is { IsCreature: true }
+		&& card.Data.Has(CardTag.Human)
+		&& !card.IsHero
+		&& card.Data.Id != "assassin";
+		
+	public int TurnableHumansControlledBy(PlayerState player) =>
+		AllCreatures.Count(c => c.Player == player && CanBeTurnedIntoAssassin(c));
+		
 	/// <summary>Взять из колоды случайную карту нужного типа (Аскет — преимущество). Нет такой — ничего.</summary>
 	public void TakeFromDeck(PlayerState player, CardType type, int count)
 	{
@@ -353,8 +393,7 @@ public partial class TestBattle
 	/// </summary>
 	public void TurnIntoAssassin(Card target)
 	{
-		if (!IsInstanceValid(target) || !target.IsCreature) return;
-		if (!target.Data.Has(CardTag.Human) || target.IsHero) return;
+		if (!CanBeTurnedIntoAssassin(target)) return;
 		
 		target.Setup("assassin");
 		if (target.BonusHealth > 0)
@@ -540,21 +579,80 @@ public partial class TestBattle
 			}
 		}
 	}
+	public void SpawnGuardianAngel(Card enchantment, Card host)
+	{
+		if (host is not { IsCreature: true } || !IsInstanceValid(host)) return;
+		Lane lane = LaneOf(host);
+		if (lane == null) return;
+
+		Card avatar = CreateCard("angel_guardian_avatar", host.Player, host.Player.Hand);
+		avatar.MarkAsToken();
+		avatar.PlayedPhase = _phaseCounter;
+		enchantment.GuardianAvatar = avatar;
+		avatar.LinkedEnchantment = enchantment;
+
+		PlaceOnLane(avatar, lane);
+		avatar.SetPreparing(host.Player);
+		RefreshView();
+	}
+
+	/// <summary>Редирект цели: если у существа есть Ангел хранитель с живым аватаром — вернуть аватара.</summary>
+	private Card ResolveTargetRedirect(Card target)
+	{
+		if (target is not { IsCreature: true } || !IsInstanceValid(target)) return target;
+		foreach (Card att in target.Attachments)
+		{
+			if (att.GuardianAvatar is { } av && IsInstanceValid(av) && !av.IsDead && av != target)
+				return av;
+		}
+		return target;
+	}
+
+	/// <summary>Вернуть Ангела хранителя в колоду. Если жив аватар — убить и его.</summary>
+	private void ReturnGuardianAngelToDeck(Card enchantment)
+	{
+		if (!IsInstanceValid(enchantment)) return;
+
+		if (enchantment.HostCard is { } host && IsInstanceValid(host))
+			host.Detach(enchantment);
+
+		if (enchantment.GuardianAvatar is { } av && IsInstanceValid(av) && !av.IsDead)
+		{
+			av.LinkedEnchantment = null;
+			av.TakeDamage(av.CurrentHealth);
+			av.GetParent()?.RemoveChild(av);
+			av.QueueFree();
+		}
+		enchantment.GuardianAvatar = null;
+		enchantment.LinkedEnchantment = null;
+
+		PlayerState owner = enchantment.OwnerPlayer ?? enchantment.Player;
+		if (owner == null) { enchantment.QueueFree(); return; }
+
+		owner.Deck.Add(enchantment.Data.Id);
+		for (int i = owner.Deck.Count - 1; i > 0; i--)
+		{
+			int j = _rng.Next(i + 1);
+			(owner.Deck[i], owner.Deck[j]) = (owner.Deck[j], owner.Deck[i]);
+		}
+
+		enchantment.GetParent()?.RemoveChild(enchantment);
+		enchantment.QueueFree();
+	}
 	/// <summary>
 	/// Убрать карту с поля и замешать её в колоду владельца (Золотая рыбка после «Желания»).
 	/// Обрабатывает привязки как ReturnToHand: снаряжение падает на линию, чары в сброс.
 	/// </summary>
-	public void SendToDeckAndShuffle(Card card)
+	public void SendToDeckAndShuffle(Card card, PlayerState intoDeckOf = null)
 	{
 		if (!IsInstanceValid(card)) return;
 
-		PlayerState owner = card.OwnerPlayer ?? card.Player;
+		PlayerState owner = intoDeckOf ?? card.OwnerPlayer ?? card.Player;
 		if (owner == null) return;
 
 		string id = card.Data.DiscardAsId ?? card.Data.Id;
 		Lane lane = LaneOf(card);
 
-		// Освободить привязки (как при уходе с поля).
 		foreach (Card occupant in Occupants(card).ToList())
 			occupant.SetInBuilding(null);
 
@@ -575,17 +673,27 @@ public partial class TestBattle
 			card.GetParent()?.RemoveChild(card);
 			card.QueueFree();
 		}
+		else
+		{
+			// Копия из сброса: в колоду она уходит, а из сброса (кладбища) исчезает.
+			RemoveFromPile(card);
+		}
 
-		// Замешать в колоду.
+		ShuffleIntoDeck(owner, id);
+
+		UpdateBuildingOwners();
+		RefreshView();
+	}
+
+	/// <summary>Добавить карту в колоду игрока и перемешать колоду.</summary>
+	private void ShuffleIntoDeck(PlayerState owner, string id)
+	{
 		owner.Deck.Add(id);
 		for (int i = owner.Deck.Count - 1; i > 0; i--)
 		{
 			int j = _rng.Next(i + 1);
 			(owner.Deck[i], owner.Deck[j]) = (owner.Deck[j], owner.Deck[i]);
 		}
-
-		UpdateBuildingOwners();
-		RefreshView();
 	}
 	
 	/// <summary>Существо отступило: срабатывают OnRetreatTriggered у него и у его чар/снаряжения.</summary>
@@ -713,7 +821,27 @@ public partial class TestBattle
 		host?.Detach(card);
 		SendToDiscard(card);
 	}
+	/// <summary>
+	/// Падающая звезда: наносит X повреждений всем существам и зданиям, где X — мана света
+	/// в накопителе игрока (не тратится). Дверь здания принимает урон первой.
+	/// </summary>
+	public void ResolveFallingStar(PlayerState player)
+	{
+		int damage = player.Mana.GetValueOrDefault(ManaType.Light);
+		if (damage <= 0) return;
 
+		foreach (Card card in AllLanes.SelectMany(l => l.AllCards)
+			.Where(c => c.IsCreature || c.IsBuilding)
+			.ToList())
+		{
+			int actual = card.IsBuilding
+				? AfterBlock(AfterDoor(damage, card), card)
+				: AfterBlock(damage, card);
+			ApplyDamage(card, actual, null);
+		}
+
+		AfterAsyncEffect();
+	}
 	/// <summary>Подменить карту другой (Легион ⇄ Легион-чары) на том же месте.</summary>
 	private Card SwapCard(Card card, string newId)
 	{
