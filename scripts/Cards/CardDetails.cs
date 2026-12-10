@@ -1,13 +1,15 @@
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
+using System.Text.RegularExpressions;
 using Godot;
 
 namespace CardGame;
 
 /// <summary>
 /// Окно подробностей карты (по макету): слева картинка и характеристики,
-/// справа название, типы, цена и описание способностей, ещё правее — пояснения к ключевым словам.
+/// справа название, типы, цена и описание способностей.
+/// Названия свойств, статусы и типы маны («Любая», «Элементальная») — ссылки: клик открывает окошко
+/// с пояснением из Glossary.
 /// Корень сцены card_details.tscn. Разыгрывают карты перетаскиванием, здесь просмотр и активация.
 /// </summary>
 public partial class CardDetails : Control
@@ -29,12 +31,16 @@ public partial class CardDetails : Control
 	private Label _block;
 	private Label _name;
 	private Label _types;
-	private Label _manaCost;
-	private Label _description;
+	private RichTextLabel _manaCost;
+	private RichTextLabel _description;
 	private ScrollContainer _descriptionScroll;
-	private Control _glossaryPanel;
-	private Label _glossaryText;
-	private ScrollContainer _glossaryScroll;
+
+	// Окошко с пояснением, которое открывается кликом по ссылке.
+	private Control _termPopup;
+	private VBoxContainer _termColumn;
+
+	/// <summary>Цели ссылок текущего окна: номер в списке — это meta ссылки [url=N]. Какие пояснения показать.</summary>
+	private readonly List<string[]> _links = [];
 
 	public override void _Ready()
 	{
@@ -50,13 +56,14 @@ public partial class CardDetails : Control
 		_block = GetNode<Label>($"{left}/Stats/Block");
 		_name = GetNode<Label>($"{right}/NameBox/Name");
 		_types = GetNode<Label>($"{right}/TypeRow/TypesBox/Types");
-		_manaCost = GetNode<Label>($"{right}/TypeRow/ManaBox/ManaCost");
+		_manaCost = GetNode<RichTextLabel>($"{right}/TypeRow/ManaBox/ManaCost");
 		_descriptionScroll = GetNode<ScrollContainer>($"{right}/DescriptionBox/DescriptionColumn/Scroll");
-		_description = GetNode<Label>($"{right}/DescriptionBox/DescriptionColumn/Scroll/Description");
+		_description = GetNode<RichTextLabel>($"{right}/DescriptionBox/DescriptionColumn/Scroll/Description");
 		_activations = GetNode<VBoxContainer>($"{right}/Activations");
-		_glossaryPanel = GetNode<Control>("Center/Columns/GlossaryPanel");
-		_glossaryScroll = GetNode<ScrollContainer>("Center/Columns/GlossaryPanel/Column/Scroll");
-		_glossaryText = GetNode<Label>("Center/Columns/GlossaryPanel/Column/Scroll/Text");
+
+		_description.MetaClicked += OnMetaClicked;
+		_manaCost.MetaClicked += OnMetaClicked;
+		BuildTermPopup();
 
 		GetNode<Button>($"{right}/Buttons/CloseButton").Pressed += Close;
 		GetNode<Control>("Dimmer").GuiInput += OnDimmerGuiInput;
@@ -86,59 +93,228 @@ public partial class CardDetails : Control
 		_health.Text = card.CurrentHealth.ToString();
 		_block.Text = card.IsBuilding ? card.DoorLeft.ToString() : card.Block.ToString();
 
+		_links.Clear();
+		CloseTermPopup();
+
 		// Длинные поля переносятся на следующую строку: лимиты символов — в TextLimits.
 		_name.Text = TextWrap.Wrap(data.Name, TextLimits.MaxCharsDetailsName);
 		_types.Text = TextWrap.Wrap(TypesText(data), TextLimits.MaxCharsDetailsTypes);
-		_manaCost.Text = TextWrap.Wrap($"Цена: {CostText(data)}", TextLimits.MaxCharsDetailsManaCost);
-		_description.Text = card.Abilities.Count == 0
-			? "Нет способностей."
-			: string.Join("\n", card.Abilities.Select(a => AbilityLine(card, a)));
-
-		if (card.IsBuilding)
-			_description.Text += $"\n\n(Прочность {card.CurrentHealth} из {card.MaxHealth}, дверь {card.DoorLeft} из {data.Door}. "
-				+ "Дверь восстанавливается в начале каждой фазы трофеев.)";
-		if (card.ChosenTag is { } tag)
-			_description.Text += $"\n(Выбран тип существ: {tag.ToRussian()}.)";
-		if (card.InBuilding != null)
-			_description.Text += $"\n(Внутри здания «{card.InBuilding.Data.Name}».)";
-		if (card.IsTapped)
-			_description.Text += "\n\n(Карта повёрнута.)";
-		if (card.IsImmobilized)
-			_description.Text += "\n(Существо обездвижено.)";
-		if (card.IsPreparing)
-			_description.Text += "\n(Подготовка: не может поворачиваться и нападать.)";
-		if (card.IsPoisoned)
-			_description.Text += "\n(Отравлено.)";
-		if (card.TempAttack > 0)
-			_description.Text += $"\n(Атака +{card.TempAttack} до конца хода.)";
-		if (card.LaborCount > 0)
-			_description.Text += $"\n(Трудилось раз: {card.LaborCount}.)";
-		if (card.IsStunned)
-			_description.Text += $"\n(Оглушено: пропустит разворот ещё {card.StunTurns} раз.)";
-		if (card.StackMembers.Count > 0)
-			_description.Text += $"\n(Стопка: {card.StackMembers.Count + 1} карт. Двойной клик — разложить.)";
-		if (card.StoredCards.Count > 0)
-			_description.Text += $"\n(На карте лежит существ: {card.StoredCards.Count}.)";
-		if (card.CostDiscount > 0)
-			_description.Text += $"\n(Цена уменьшена на {card.CostDiscount}.)";
-		if (card.Player != null && card.OwnerPlayer != null && card.Player != card.OwnerPlayer)
-			_description.Text += $"\n(До конца хода под контролем: {card.Player.Name}.)";
-		if (card.ChosenMana is { } chosen)
-			_description.Text += $"\n(Выбран тип маны: {chosen.ToRussian()}.)";
-
-		_description.Text = TextWrap.Wrap(_description.Text, TextLimits.MaxCharsDetailsDescription);
+		_manaCost.Text = "[center]"
+			+ LinkMana(Escape(TextWrap.Wrap($"Цена: {CostText(data)}", TextLimits.MaxCharsDetailsManaCost)), inCost: true)
+			+ "[/center]";
+		_description.Text = string.Join("\n", DescriptionLines(card).Select(FormatLine));
 		FitScroll(_descriptionScroll, _description, TextLimits.MaxHeightDetailsDescription);
 
 		FillActivations(activatable ?? []);
 		FillUnequip(card, canUnequip);
-		FillGlossary(card);
 		Show();
 	}
 
 	public void Close()
 	{
 		_card = null;
+		CloseTermPopup();
 		Hide();
+	}
+
+	/// <summary>Одна строка описания. Terms — какие пояснения открывает ссылка; LinkName — слово, которое станет ссылкой (null — вся строка).</summary>
+	private sealed record DescLine(string Text, string[] Terms = null, string LinkName = null);
+
+	// Способности и статусы карты. Каждая строка — отдельный абзац, поэтому переносим их по отдельности.
+	private static List<DescLine> DescriptionLines(Card card)
+	{
+		CardData data = card.Data;
+		var lines = new List<DescLine>();
+
+		if (card.Abilities.Count == 0)
+			lines.Add(new DescLine("Нет способностей."));
+		foreach (AbilityData ability in card.Abilities)
+			lines.Add(new DescLine(AbilityLine(card, ability), ability.GlossaryTerms, ability.Name));
+
+		void Add(string text, params string[] terms) => lines.Add(new DescLine(text, terms));
+		void Blank() => lines.Add(new DescLine(""));
+
+		if (card.IsBuilding)
+		{
+			Blank();
+			Add($"(Прочность {card.CurrentHealth} из {card.MaxHealth}, дверь {card.DoorLeft} из {data.Door}. "
+				+ "Дверь восстанавливается в начале каждой фазы трофеев.)", Glossary.Building);
+		}
+		if (card.ChosenTag is { } tag)
+			Add($"(Выбран тип существ: {tag.ToRussian()}.)");
+		if (card.InBuilding != null)
+			Add($"(Внутри здания «{card.InBuilding.Data.Name}».)", Glossary.Building);
+		if (card.IsTapped)
+		{
+			Blank();
+			Add("(Карта повёрнута.)");
+		}
+		if (card.IsImmobilized)
+			Add("(Существо обездвижено.)", Glossary.Immobilize);
+		if (card.IsPreparing)
+			Add("(Подготовка: не может поворачиваться и нападать.)", Glossary.Preparation);
+		if (card.IsPoisoned)
+			Add("(Отравлено.)", Glossary.Poison);
+		if (card.TempAttack > 0)
+			Add($"(Атака +{card.TempAttack} до конца хода.)");
+		if (card.LaborCount > 0)
+			Add($"(Трудилось раз: {card.LaborCount}.)");
+		if (card.IsStunned)
+			Add($"(Оглушено: пропустит разворот ещё {card.StunTurns} раз.)", Glossary.Stun);
+		if (card.StackMembers.Count > 0)
+			Add($"(Стопка: {card.StackMembers.Count + 1} карт. Двойной клик — разложить.)");
+		if (card.StoredCards.Count > 0)
+			Add($"(На карте лежит существ: {card.StoredCards.Count}.)");
+		if (card.CostDiscount > 0)
+			Add($"(Цена уменьшена на {card.CostDiscount}.)");
+		if (card.Player != null && card.OwnerPlayer != null && card.Player != card.OwnerPlayer)
+			Add($"(До конца хода под контролем: {card.Player.Name}.)");
+		if (card.ChosenMana is { } chosen)
+			Add($"(Выбран тип маны: {chosen.ToRussian()}.)");
+
+		return lines;
+	}
+
+	// Перенос по лимиту, затем разметка ссылок (после переноса: теги не должны считаться символами).
+	private string FormatLine(DescLine line)
+	{
+		string text = Escape(TextWrap.Wrap(line.Text, TextLimits.MaxCharsDetailsDescription));
+		bool hasTerms = line.Terms is { Length: > 0 };
+
+		// Весь абзац — ссылка (статусы). Ссылки на ману внутри него не нужны.
+		if (hasTerms && line.LinkName == null)
+			return Link(text, line.Terms);
+
+		// Только название способности — ссылка. Название могло перенестись на новую строку,
+		// поэтому между его символами допускаем перенос.
+		string head = "";
+		if (hasTerms)
+		{
+			Match name = Regex.Match(text, "^" + FlexPattern(Escape(line.LinkName)));
+			if (name.Success)
+			{
+				head = Link(name.Value, line.Terms);
+				text = text[name.Length..];
+			}
+		}
+		return head + LinkMana(text, inCost: false);
+	}
+
+	// Шаблон слова, в котором на месте пробела может быть перенос, а внутри слова — вставленный перенос.
+	private static string FlexPattern(string word) =>
+		string.Join("\n?", word.Select(c => c == ' ' ? "[ \n]" : Regex.Escape(c.ToString())));
+
+	// В BBCode скобки — служебные: заменяем на [lb] и [rb], чтобы «[N]» в тексте не ломало разметку.
+	private static string Escape(string text) => text.Replace("[", "[lb]").Replace("]", "[rb]");
+
+	private string Link(string text, string[] terms)
+	{
+		_links.Add(terms);
+		return $"[url={_links.Count - 1}]{text}[/url]";
+	}
+
+	/// <summary>
+	/// Слова «Любая» и «Элементальная» (типы маны) становятся ссылками. В цене это сами слова,
+	/// в описании — «любая мана», «элементальные маны».
+	/// </summary>
+	private string LinkMana(string text, bool inCost)
+	{
+		string any = inCost
+			? @"(?<!\p{L})(любая|любой|любую|любые|любых|любое)(?!\p{L})"
+			: @"(?<!\p{L})(любая|любой|любую|любые)(?=\s+ман)";
+		string elemental = @"(?<!\p{L})элементальн\p{L}*";
+
+		text = Regex.Replace(text, any, m => Link(m.Value, [Glossary.AnyMana]), RegexOptions.IgnoreCase);
+		return Regex.Replace(text, elemental, m => Link(m.Value, [Glossary.ElementalMana]), RegexOptions.IgnoreCase);
+	}
+
+	// ───────────── Окошко с пояснением ─────────────
+
+	private void BuildTermPopup()
+	{
+		_termPopup = new Control { MouseFilter = MouseFilterEnum.Stop, Visible = false };
+		_termPopup.SetAnchorsPreset(LayoutPreset.FullRect);
+		_termPopup.GuiInput += OnTermPopupGuiInput;
+
+		var dim = new ColorRect { Color = new Color(0, 0, 0, 0.5f), MouseFilter = MouseFilterEnum.Ignore };
+		dim.SetAnchorsPreset(LayoutPreset.FullRect);
+		_termPopup.AddChild(dim);
+
+		var center = new CenterContainer { MouseFilter = MouseFilterEnum.Ignore };
+		center.SetAnchorsPreset(LayoutPreset.FullRect);
+		_termPopup.AddChild(center);
+
+		var style = new StyleBoxFlat
+		{
+			BgColor = new Color(0.13f, 0.13f, 0.16f),
+			BorderColor = new Color(0.95f, 0.85f, 0.2f),
+			ContentMarginLeft = 14, ContentMarginRight = 14, ContentMarginTop = 12, ContentMarginBottom = 12,
+		};
+		style.SetBorderWidthAll(3);
+		var panel = new PanelContainer { MouseFilter = MouseFilterEnum.Stop };
+		panel.AddThemeStyleboxOverride("panel", style);
+		center.AddChild(panel);
+
+		var root = new VBoxContainer();
+		root.AddThemeConstantOverride("separation", 10);
+		panel.AddChild(root);
+
+		_termColumn = new VBoxContainer();
+		_termColumn.AddThemeConstantOverride("separation", 10);
+		root.AddChild(_termColumn);
+
+		var close = new Button { Text = "Закрыть", SizeFlagsHorizontal = SizeFlags.ShrinkEnd };
+		close.Pressed += CloseTermPopup;
+		root.AddChild(close);
+
+		AddChild(_termPopup); // Последним: поверх остального окна.
+	}
+
+	private void OnMetaClicked(Variant meta)
+	{
+		if (int.TryParse(meta.AsString(), out int index) && index >= 0 && index < _links.Count)
+			ShowTerms(_links[index]);
+	}
+
+	private void ShowTerms(string[] terms)
+	{
+		foreach (Node child in _termColumn.GetChildren())
+		{
+			_termColumn.RemoveChild(child);
+			child.QueueFree();
+		}
+
+		foreach (string term in terms.Distinct())
+		{
+			if (!Glossary.Terms.TryGetValue(term, out string explanation))
+				continue;
+
+			var title = new Label { Text = term };
+			title.AddThemeColorOverride("font_color", new Color(0.95f, 0.85f, 0.2f));
+			_termColumn.AddChild(title);
+
+			_termColumn.AddChild(new Label
+			{
+				Text = explanation,
+				AutowrapMode = TextServer.AutowrapMode.WordSmart,
+				CustomMinimumSize = new Vector2(340, 0),
+			});
+		}
+
+		_termPopup.Visible = _termColumn.GetChildCount() > 0;
+	}
+
+	private void CloseTermPopup()
+	{
+		if (_termPopup != null)
+			_termPopup.Visible = false;
+	}
+
+	// Клик мимо окошка закрывает только его, а не всю карту.
+	private void OnTermPopupGuiInput(InputEvent @event)
+	{
+		if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true })
+			CloseTermPopup();
 	}
 
 	// «Существо, Герой — Демон»: тип карты, отметка героя, затем тэги.
@@ -217,34 +393,6 @@ public partial class CardDetails : Control
 		}
 	}
 
-	// Справа пояснения к словам из GlossaryTerms всех способностей карты
-	// и к словам «Любая» / «Элементальная», если они встречаются в ценах.
-	private void FillGlossary(Card card)
-	{
-		List<string> terms = card.Abilities.SelectMany(a => a.GlossaryTerms).ToList();
-		if (card.IsPreparing)
-			terms.Add(Glossary.Preparation);
-		if (card.IsBuilding || card.InBuilding != null)
-			terms.Add(Glossary.Building);
-
-		IEnumerable<ManaCost> costs = card.Data.Cost
-			.Concat(card.Data.AlternativeCosts.SelectMany(o => o.Mana))
-			.Concat(card.Abilities.SelectMany(a => a.ActivationCost.Concat(a.LazinessCost)));
-		foreach (ManaCost cost in costs)
-		{
-			if (cost.IsAny)
-				terms.Add(Glossary.AnyMana);
-			else if (cost.IsElemental)
-				terms.Add(Glossary.ElementalMana);
-		}
-
-		terms = terms.Distinct().ToList();
-		_glossaryPanel.Visible = terms.Count > 0;
-		_glossaryText.Text = TextWrap.Wrap(
-			string.Join("\n\n", terms.Select(t => $"{t}: {Glossary.Terms[t]}")), TextLimits.MaxCharsGlossary);
-		FitScroll(_glossaryScroll, _glossaryText, TextLimits.MaxHeightGlossary);
-	}
-
 	/// <summary>
 	/// Высота окна прокрутки: по тексту, но не больше maxHeight. Короткий текст — окно маленькое
 	/// и без полосы прокрутки, длинный — окно maxHeight, а остальное прокручивается.
@@ -252,7 +400,7 @@ public partial class CardDetails : Control
 	/// </summary>
 	private const float ScrollBarSpace = 16f;
 
-	private static void FitScroll(ScrollContainer scroll, Label text, float maxHeight)
+	private static void FitScroll(ScrollContainer scroll, Control text, float maxHeight)
 	{
 		// Ширина — по тексту плюс место под полосу прокрутки, чтобы она не наезжала на буквы.
 		Vector2 textSize = text.GetCombinedMinimumSize();
@@ -271,7 +419,10 @@ public partial class CardDetails : Control
 	{
 		if (Visible && @event.IsActionPressed("ui_cancel"))
 		{
-			Close();
+			if (_termPopup.Visible)
+				CloseTermPopup(); // Esc закрывает сначала пояснение.
+			else
+				Close();
 			GetViewport().SetInputAsHandled();
 		}
 	}

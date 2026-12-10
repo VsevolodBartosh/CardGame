@@ -245,10 +245,13 @@ custom_minimum_size = Vector2(110, 0)
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_mana")
 
-[node name="ManaCost" type="Label" parent="Center/Columns/RightPanel/Right/TypeRow/ManaBox" unique_id=336699177]
+[node name="ManaCost" type="RichTextLabel" parent="Center/Columns/RightPanel/Right/TypeRow/ManaBox" unique_id=336699177]
 layout_mode = 2
+bbcode_enabled = true
 text = "Мана: 0"
-horizontal_alignment = 1
+fit_content = true
+scroll_active = false
+autowrap_mode = 0
 
 [node name="DescriptionBox" type="PanelContainer" parent="Center/Columns/RightPanel/Right" unique_id=1546435546]
 layout_mode = 2
@@ -268,10 +271,14 @@ text = "Описание"
 layout_mode = 2
 horizontal_scroll_mode = 0
 
-[node name="Description" type="Label" parent="Center/Columns/RightPanel/Right/DescriptionBox/DescriptionColumn/Scroll" unique_id=731010375]
+[node name="Description" type="RichTextLabel" parent="Center/Columns/RightPanel/Right/DescriptionBox/DescriptionColumn/Scroll" unique_id=731010375]
 layout_mode = 2
 size_flags_horizontal = 3
+bbcode_enabled = true
 text = "Способность 1"
+fit_content = true
+scroll_active = false
+autowrap_mode = 0
 
 [node name="Activations" type="VBoxContainer" parent="Center/Columns/RightPanel/Right" unique_id=412838853]
 layout_mode = 2
@@ -285,27 +292,3 @@ alignment = 2
 [node name="CloseButton" type="Button" parent="Center/Columns/RightPanel/Right/Buttons" unique_id=1737255367]
 layout_mode = 2
 text = "Закрыть"
-
-[node name="GlossaryPanel" type="PanelContainer" parent="Center/Columns" unique_id=1105849230]
-visible = false
-custom_minimum_size = Vector2(260, 0)
-layout_mode = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
-
-[node name="Column" type="VBoxContainer" parent="Center/Columns/GlossaryPanel" unique_id=1483854413]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="Title" type="Label" parent="Center/Columns/GlossaryPanel/Column" unique_id=1002370396]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.85, 0.2, 1)
-text = "Пояснения"
-
-[node name="Scroll" type="ScrollContainer" parent="Center/Columns/GlossaryPanel/Column" unique_id=1904343511]
-layout_mode = 2
-horizontal_scroll_mode = 0
-
-[node name="Text" type="Label" parent="Center/Columns/GlossaryPanel/Column/Scroll" unique_id=1381097947]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 13
