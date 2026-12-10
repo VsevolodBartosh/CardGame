@@ -14,6 +14,18 @@ content_margin_top = 16.0
 content_margin_right = 16.0
 content_margin_bottom = 16.0
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_side"]
+bg_color = Color(0.13, 0.13, 0.16, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.5, 0.5, 0.55, 1)
+content_margin_left = 10.0
+content_margin_top = 10.0
+content_margin_right = 10.0
+content_margin_bottom = 10.0
+
 [node name="DraftView" type="Control"]
 layout_mode = 3
 anchors_preset = 15
@@ -41,35 +53,103 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Panel" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(560, 0)
+[node name="Row" type="HBoxContainer" parent="Center"]
 layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="HeroesPanel" type="PanelContainer" parent="Center/Row"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+size_flags_vertical = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_side")
+
+[node name="Column" type="VBoxContainer" parent="Center/Row/HeroesPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Center/Row/HeroesPanel/Column"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Ваши герои"
+horizontal_alignment = 1
+
+[node name="List" type="HBoxContainer" parent="Center/Row/HeroesPanel/Column"]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="Empty" type="Label" parent="Center/Row/HeroesPanel/Column"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.6, 0.65, 1)
+theme_override_font_sizes/font_size = 11
+text = "пока нет"
+horizontal_alignment = 1
+
+[node name="Separator" type="HSeparator" parent="Center/Row/HeroesPanel/Column"]
+layout_mode = 2
+
+[node name="EnemyTitle" type="Label" parent="Center/Row/HeroesPanel/Column"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Герои соперника"
+horizontal_alignment = 1
+
+[node name="EnemyList" type="HBoxContainer" parent="Center/Row/HeroesPanel/Column"]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="EnemyEmpty" type="Label" parent="Center/Row/HeroesPanel/Column"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.6, 0.65, 1)
+theme_override_font_sizes/font_size = 11
+text = "пока нет"
+horizontal_alignment = 1
+
+[node name="Panel" type="PanelContainer" parent="Center/Row"]
+custom_minimum_size = Vector2(520, 0)
+layout_mode = 2
+size_flags_vertical = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 
-[node name="Column" type="VBoxContainer" parent="Center/Panel"]
+[node name="Column" type="VBoxContainer" parent="Center/Row/Panel"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="Title" type="Label" parent="Center/Panel/Column"]
+[node name="Title" type="Label" parent="Center/Row/Panel/Column"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 20
 text = "Драфт"
 horizontal_alignment = 1
+autowrap_mode = 3
 
-[node name="Hint" type="Label" parent="Center/Panel/Column"]
+[node name="Hint" type="Label" parent="Center/Row/Panel/Column"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.7, 0.7, 0.75, 1)
 theme_override_font_sizes/font_size = 12
 text = "Клик — выбрать карту, правый клик — подробнее"
 horizontal_alignment = 1
 
-[node name="Cards" type="HBoxContainer" parent="Center/Panel/Column"]
+[node name="Cards" type="HBoxContainer" parent="Center/Row/Panel/Column"]
 custom_minimum_size = Vector2(0, 90)
 layout_mode = 2
 theme_override_constants/separation = 10
 alignment = 1
 
-[node name="ConfirmButton" type="Button" parent="Center/Panel/Column"]
+[node name="ConfirmButton" type="Button" parent="Center/Row/Panel/Column"]
 layout_mode = 2
 size_flags_horizontal = 4
 text = "Готово"
+
+[node name="DeckPanel" type="PanelContainer" parent="Center/Row"]
+layout_mode = 2
+size_flags_vertical = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_side")
+
+[node name="DeckButton" type="Button" parent="Center/Row/DeckPanel"]
+custom_minimum_size = Vector2(100, 120)
+layout_mode = 2
+tooltip_text = "Показать взятые карты"
+theme_override_font_sizes/font_size = 18
+text = "Колода
+0"

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -68,7 +68,8 @@ public partial class TestBattle
 	{
 		ShotInfo shot = AbilitiesData.Get(abilityId).Shot;
 		shooter.UseAmmo(abilityId);
-		ApplyDamage(target, AfterBlock(shot.Damage, target), shooter);
+		// Существо в здании: сначала урон принимает дверь, потом блок.
+		ApplyDamage(target, AfterBlock(AfterDoor(shot.Damage, target), target), shooter);
 
 		// Огненный Элементаль обжигается собственным выстрелом.
 		if (shot.SelfDamage > 0)
@@ -97,9 +98,6 @@ public partial class TestBattle
 
 	public void MoveCreature(Card creature, Lane lane) => PlaceOnLane(creature, lane);
 
-	/// <summary>Взять карту сверх обычного добора (не тратит добор хода).</summary>
-	public void DrawCardFor(PlayerState player) => DrawCard(player);
-
 	public void DiscardRandomFromHand(PlayerState player)
 	{
 		List<Card> hand = player.Hand.GetChildren().OfType<Card>().ToList();
@@ -109,7 +107,10 @@ public partial class TestBattle
 
 	public void Immobilize(Card target, PlayerState by) => target.SetImmobilized(by);
 
-	public int CreaturesInDiscard(PlayerState player) => player.Discard.Count(id => CardsData.Get(id).Is(CardType.Creature));
+	/// <summary>Существ в сбросе игрока. Для Барона кладбище — тоже сброс, поэтому его существа считаются.</summary>
+	public int CreaturesInDiscard(PlayerState player) =>
+		player.Discard.Count(id => CardsData.Get(id).Is(CardType.Creature))
+		+ Graveyards(player).Sum(g => g.StoredCards.Count);
 
 	// ───────────── Активация ─────────────
 
@@ -133,22 +134,28 @@ public partial class TestBattle
 		PlayerState player = ActingPlayer;
 		bool inPlay = IsInPlay(card);
 
-		if (inPlay && card.Player != player)
+		// Способности Бани может активировать и тот, чьё существо стоит внутри.
+		bool occupant = ability.UsableByOccupants && Occupants(card).Any(c => c.Player == player);
+		if (inPlay && card.Player != player && !occupant)
 			return false;
 		if (!inPlay)
 		{
 			// Из сброса: из любого при контроле над сбросами (Барон) или из своего — для особых способностей (Тень).
+			// Кладбище для Барона — тоже сброс; Тень из кладбища не возвращается (это способность не Барона).
 			bool fromAnyDiscard = fromDiscard && ability.UsableFromDiscard && player.ControlsAllDiscards;
-			bool fromOwnDiscard = fromDiscard && ability.UsableFromOwnDiscard && card.Player == player;
+			bool fromOwnDiscard = fromDiscard && ability.UsableFromOwnDiscard && card.Player == player && card.SourceGraveyard == null;
 			if (!fromAnyDiscard && !fromOwnDiscard)
 				return false;
 		}
 
 		// Поворот и «соседняя линия» требуют, чтобы карта стояла на поле.
-		if (ability.ActivationTapsSelf && (!inPlay || card.IsTapped))
+		// Подготовка не даёт поворачиваться, поэтому способности с поворотом недоступны.
+		if (ability.ActivationTapsSelf && (!inPlay || card.IsTapped || card.IsPreparing))
 			return false;
 		if (ability.ActivationTarget is ActivationTarget.AdjacentCreature or ActivationTarget.AnyLane or ActivationTarget.ShotTarget
 			&& LaneOf(card) == null)
+			return false;
+		if (ability.ActivationTarget == ActivationTarget.CreatureInThisBuilding && !Occupants(card).Any())
 			return false;
 
 		return ability.ActivationCondition?.Invoke(Context(card, player, null)) ?? true;
@@ -192,12 +199,14 @@ public partial class TestBattle
 
 	private static string TargetPrompt(ActivationTarget target) => target switch
 	{
+		ActivationTarget.FriendlyHumanCreature => "кликните по человеку под вашим контролем.",
 		ActivationTarget.AnyLane => "кликните по линии.",
 		ActivationTarget.AnyNonHeroCreature => "кликните по существу (не герою).",
 		ActivationTarget.AdjacentCreature => "кликните по существу на соседней линии.",
 		ActivationTarget.ShotTarget => "кликните по вражескому существу в пределах дистанции.",
 		ActivationTarget.AnyCreature => "кликните по существу.",
 		ActivationTarget.FriendlyCreature => "кликните по своему существу.",
+		ActivationTarget.CreatureInThisBuilding => "кликните по существу внутри этого здания.",
 		_ => "",
 	};
 
@@ -242,7 +251,7 @@ public partial class TestBattle
 			return;
 		}
 
-		TryChooseTarget(LaneOf(card), card.IsCreature ? card : null);
+		TryChooseTarget(LaneOf(card), card.IsCreature || card.IsBuilding ? card : null);
 	}
 
 
@@ -258,18 +267,40 @@ public partial class TestBattle
 		RefreshView();
 	}
 
-	private bool IsValidTarget(Targeting t, Lane lane, Card creature) => t.Ability.ActivationTarget switch
+	/// <summary>
+	/// Подходит ли цель. target — существо или здание под курсором (null — клик по пустой линии).
+	/// Здание бывает целью только выстрела; остальные способности целятся в существ.
+	/// </summary>
+	private bool IsValidTarget(Targeting t, Lane lane, Card target)
 	{
-		ActivationTarget.AnyLane => lane != LaneOf(t.Source),
-		ActivationTarget.AnyNonHeroCreature => creature is { IsHero: false },
-		ActivationTarget.AdjacentCreature => creature != null && LaneOf(t.Source).IsAdjacentTo(lane),
-		ActivationTarget.ShotTarget => creature != null
-			&& creature.Player != t.Source.Player
-			&& (Math.Abs(LaneOf(t.Source).Row - lane.Row) <= t.Ability.Shot.Distance || t.Ability.Shot.ExtraCostPerLine.Length > 0),
-		ActivationTarget.AnyCreature => creature != null,
-		ActivationTarget.FriendlyCreature => creature != null && creature.Player == t.Player,
-		_ => false,
-	};
+		Card creature = target is { IsCreature: true } ? target : null;
+
+		// Порчеустойчивость: врага с ней нельзя выбрать целью способности. Выстрел — исключение.
+		if (t.Ability.ActivationTarget != ActivationTarget.ShotTarget && !CanBeTargetedBy(creature, t.Player))
+			return false;
+			
+
+		return t.Ability.ActivationTarget switch
+		{
+			ActivationTarget.FriendlyHumanCreature => creature != null 
+				&& creature.Player == t.Player 
+				&& creature.Data.Has(CardTag.Human)
+				&& !creature.IsHero,
+			ActivationTarget.AnyLane => lane != LaneOf(t.Source),
+			ActivationTarget.AnyNonHeroCreature => creature is { IsHero: false },
+			ActivationTarget.AdjacentCreature => creature != null && LaneOf(t.Source).IsAdjacentTo(lane),
+			// Выстрел: вражеское существо или здание; Убежище с существом внутри не обстрелять.
+			ActivationTarget.ShotTarget => target != null
+				&& target.Player != t.Source.Player
+				&& !IsProtected(target)
+				&& (Math.Abs(LaneOf(t.Source).Row - lane.Row) <= ShotDistance(t.Source, t.Ability.Shot)
+					|| t.Ability.Shot.ExtraCostPerLine.Length > 0),
+			ActivationTarget.AnyCreature => creature != null,
+			ActivationTarget.FriendlyCreature => creature != null && creature.Player == t.Player,
+			ActivationTarget.CreatureInThisBuilding => creature != null && creature.InBuilding == t.Source,
+			_ => false,
+		};
+	}
 
 	/// <summary>Доплата за выстрел дальше дистанции: цена за линию × сколько линий сверх дистанции.</summary>
 	private ManaCost[] ShotExtraCost(Targeting t, Lane lane)
@@ -278,7 +309,7 @@ public partial class TestBattle
 		if (shot == null || shot.ExtraCostPerLine.Length == 0)
 			return [];
 
-		int extraLines = Math.Max(0, Math.Abs(LaneOf(t.Source).Row - lane.Row) - shot.Distance);
+		int extraLines = Math.Max(0, Math.Abs(LaneOf(t.Source).Row - lane.Row) - ShotDistance(t.Source, shot));
 		return Repeat(shot.ExtraCostPerLine, extraLines);
 	}
 
@@ -294,63 +325,43 @@ public partial class TestBattle
 
 	// ───────────── Сброс ─────────────
 
-	/// <summary>Клик по карте в окне сброса или колоды.</summary>
+	/// <summary>Клик по карте в окне сброса, кладбища или колоды.</summary>
 	private void OnViewedCardClicked(Card card)
 	{
-		// Способности из сброса — только пока открыт сброс, не колода.
-		bool canActivate = _viewedDiscardOwner != null && IsLocal(ActingPlayer);
+		// Способности из сброса — только пока открыт сброс (или кладбище), не колода.
+		bool canActivate = _viewedPile != null && IsLocal(ActingPlayer);
+		card.SourceGraveyard = _viewedPile?.Graveyard;
 		_cardDetails.Open(card, canActivate ? ActivatableAbilities(card, fromDiscard: true) : null);
-	}
-
-	/// <summary>Сброс под контролем игрока: свой всегда, чужой — пока действует «Хозяин кладбища».</summary>
-	private static bool Controls(PlayerState player, PlayerState discardOwner) =>
-		player == discardOwner || player.ControlsAllDiscards;
-
-	/// <summary>Барон Суббота: вместо добора можно взять случайную карту из подконтрольного сброса.</summary>
-	private bool CanTakeRandomFrom(PlayerState discardOwner)
-	{
-		PlayerState player = ActingPlayer;
-		return CanDraw(player)
-			&& Controls(player, discardOwner)
-			&& discardOwner.Discard.Count > 0
-			&& AllCreatures.Any(c => c.Player == player && c.HasAny(a => a.DrawFromDiscard));
-	}
-
-	/// <summary>Взять случайную карту из сброса owner вместо добора (у обоих игроков, по команде).</summary>
-	private void OnTakeRandomFromDiscard(PlayerState owner)
-	{
-		if (owner == null || !CanTakeRandomFrom(owner))
-			return;
-
-		PlayerState player = ActingPlayer;
-		int index = _rng.Next(owner.Discard.Count);
-		string id = owner.Discard[index];
-		owner.Discard.RemoveAt(index);
-
-		CreateCard(id, player, player.Hand);
-		player.HasDrawnThisTurn = true;
-		ShowHint($"{player.Name} взял из сброса «{CardsData.Get(id).Name}».");
-		RefreshView();
 	}
 
 	// ───────────── Победа ─────────────
 
-	/// <summary>Погиб герой: если других героев у игрока нет (ни на поле, ни в руке, ни в колоде), он проиграл.</summary>
-	private void CheckHeroDefeat(IEnumerable<PlayerState> lostHero)
+	/// <summary>Герои уже выставлены на поле (до этого, во время драфта, победу не проверяем).</summary>
+	private bool _heroesPlaced;
+
+	/// <summary>
+	/// Поражение по героям: у игрока не осталось ни одного героя НА ПОЛЕ — он проиграл.
+	/// Герои в руке и колоде не считаются. Проверяем обоих игроков после каждой уборки погибших.
+	/// </summary>
+	private void CheckHeroDefeat()
 	{
-		List<PlayerState> losers = lostHero.Where(p => !HasAnyHero(p)).ToList();
+		if (!_heroesPlaced)
+			return;
+
+		List<PlayerState> losers = Players.Where(p => !HasHeroOnField(p)).ToList();
 
 		if (losers.Count == 2)
-			EndGame(null, "Оба игрока потеряли всех героев.");
+			EndGame(null, "У обоих игроков не осталось героев на поле.");
 		else if (losers.Count == 1)
-			EndGame(OpponentOf(losers[0]), $"У игрока «{losers[0].Name}» не осталось героев.");
+			EndGame(OpponentOf(losers[0]), $"У игрока «{losers[0].Name}» не осталось героев на поле.");
 	}
 
-	private bool HasAnyHero(PlayerState player) =>
-		player.Deck.Any(id => CardsData.Get(id).IsHero)
-		|| player.Hand.GetChildren().OfType<Card>().Any(c => c.IsHero)
-		|| AllCreatures.Any(c => c.Player == player && c.IsHero && !c.IsDead)
-		|| (_pending is { FromHand: true } && _pending.Player == player && _pending.Card.IsHero);
+	/// <summary>
+	/// Есть ли у игрока живой герой на поле. Смотрим на хозяина (OwnerPlayer), а не на того,
+	/// кто сейчас контролирует: если героя временно забрали под контроль, он всё равно «свой».
+	/// </summary>
+	private bool HasHeroOnField(PlayerState player) =>
+		AllCreatures.Any(c => (c.OwnerPlayer ?? c.Player) == player && c.IsHero && !c.IsDead);
 
 	/// <summary>
 	/// Захват территории, в начале твоей фазы снабжения: на первой линии соперника твоих существ

@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Godot;
 
 namespace CardGame;
@@ -9,10 +9,13 @@ namespace CardGame;
 /// </summary>
 public sealed class PlayerState
 {
-	public PlayerState(string name, HBoxContainer hand, HBoxContainer advantages, Button deckButton, Button discardButton, ManaPoolView manaPool)
+	public PlayerState(string name, HandView handView, HBoxContainer advantages, Label advantagesTitle,
+		Button deckButton, Button discardButton, ManaPoolView manaPool)
 	{
 		Name = name;
-		Hand = hand;
+		HandView = handView;
+		Hand = handView.Cards;
+		AdvantagesTitle = advantagesTitle;
 		Advantages = advantages;
 		DeckButton = deckButton;
 		DiscardButton = discardButton;
@@ -33,8 +36,17 @@ public sealed class PlayerState
 	/// <summary>Ряд, куда кладутся карты руки.</summary>
 	public HBoxContainer Hand { get; }
 
-	/// <summary>Ряд под накопителем, где лежат разыгранные преимущества.</summary>
+	/// <summary>Панель руки на экране: сворачивается и разворачивается (см. HandView).</summary>
+	public HandView HandView { get; }
+
+	/// <summary>
+	/// Ряд, где лежат разыгранные преимущества. Он живёт в окне «Преимущества» (AdvantagesMenu),
+	/// а на поле видна только надпись с их числом (AdvantagesTitle).
+	/// </summary>
 	public HBoxContainer Advantages { get; }
+
+	/// <summary>Надпись «Преимущества (N)» на поле. Клик по ней открывает окно преимуществ.</summary>
+	public Label AdvantagesTitle { get; }
 
 	/// <summary>Две линии игрока: [0] ближе к центру поля, [1] у руки.</summary>
 	public List<Lane> Lanes { get; } = [];
@@ -54,7 +66,15 @@ public sealed class PlayerState
 
 	/// <summary>До конца хода можно разыгрывать существ и на вторую линию (Изнанка).</summary>
 	public bool CanPlayOnSecondLine { get; set; }
-
+	
+	/// <summary>
+	/// Сколько ещё единиц огня скинуть со следующего заклинания/чар.
+	/// Накапливается активацией «Танца пламени», сбрасывается в 0 при оплате заклинания/чар.
+	/// </summary>
+	public int NextSpellFireDiscount { get; set; }
+	
+	public int PaymentStack { get; set; } = 2;
+	
 	/// <summary>
 	/// До конца хода игрок контролирует оба сброса и может активировать
 	/// свойства существ из любого сброса (Барон Суббота).

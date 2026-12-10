@@ -1,8 +1,8 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://dvafj5idg4r0d"]
 
-[ext_resource type="Script" path="res://scripts/Menu/MainMenu.cs" id="1_menu"]
+[ext_resource type="Script" uid="uid://ohhw3uh4npv4" path="res://scripts/Menu/MainMenu.cs" id="1_menu"]
 
-[node name="Main" type="Control"]
+[node name="Main" type="Control" unique_id=1890893885]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -11,7 +11,7 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_menu")
 
-[node name="Background" type="ColorRect" parent="."]
+[node name="Background" type="ColorRect" parent="." unique_id=863950070]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -20,7 +20,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.1, 0.1, 0.13, 1)
 
-[node name="Center" type="CenterContainer" parent="."]
+[node name="Center" type="CenterContainer" parent="." unique_id=75912463]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -28,76 +28,100 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Column" type="VBoxContainer" parent="Center"]
+[node name="Column" type="VBoxContainer" parent="Center" unique_id=1662707803]
 custom_minimum_size = Vector2(420, 0)
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="Title" type="Label" parent="Center/Column"]
+[node name="Title" type="Label" parent="Center/Column" unique_id=745913992]
 layout_mode = 2
 theme_override_font_sizes/font_size = 36
 text = "CardGame"
 horizontal_alignment = 1
 
-[node name="MainButtons" type="VBoxContainer" parent="Center/Column"]
+[node name="MainButtons" type="VBoxContainer" parent="Center/Column" unique_id=862944279]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="TestBattleButton" type="Button" parent="Center/Column/MainButtons"]
+[node name="TestBattleButton" type="Button" parent="Center/Column/MainButtons" unique_id=1368451249]
 custom_minimum_size = Vector2(0, 56)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "Тестовая битва"
 
-[node name="OnlineButton" type="Button" parent="Center/Column/MainButtons"]
+[node name="OnlineButton" type="Button" parent="Center/Column/MainButtons" unique_id=1469525136]
 custom_minimum_size = Vector2(0, 56)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "Онлайн битва"
 
-[node name="OnlinePanel" type="VBoxContainer" parent="Center/Column"]
+[node name="OnlinePanel" type="VBoxContainer" parent="Center/Column" unique_id=203861636]
 visible = false
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="PortRow" type="HBoxContainer" parent="Center/Column/OnlinePanel"]
+[node name="ServerRow" type="HBoxContainer" parent="Center/Column/OnlinePanel" unique_id=1850247840]
 layout_mode = 2
 
-[node name="PortLabel" type="Label" parent="Center/Column/OnlinePanel/PortRow"]
+[node name="ServerLabel" type="Label" parent="Center/Column/OnlinePanel/ServerRow" unique_id=325430266]
+layout_mode = 2
+text = "Сервер:"
+
+[node name="ServerAddress" type="LineEdit" parent="Center/Column/OnlinePanel/ServerRow" unique_id=1848270799]
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "адрес сервера, например 203.0.113.7:24566"
+
+[node name="FindButton" type="Button" parent="Center/Column/OnlinePanel" unique_id=1209104053]
+custom_minimum_size = Vector2(0, 56)
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Найти соперника"
+
+[node name="DirectLabel" type="Label" parent="Center/Column/OnlinePanel" unique_id=1515545933]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.7, 0.75, 1)
+text = "Или напрямую по IP (одна сеть или VPN):"
+horizontal_alignment = 1
+
+[node name="PortRow" type="HBoxContainer" parent="Center/Column/OnlinePanel" unique_id=1809783330]
+layout_mode = 2
+
+[node name="PortLabel" type="Label" parent="Center/Column/OnlinePanel/PortRow" unique_id=1538582426]
 layout_mode = 2
 text = "Порт:"
 
-[node name="Port" type="LineEdit" parent="Center/Column/OnlinePanel/PortRow"]
+[node name="Port" type="LineEdit" parent="Center/Column/OnlinePanel/PortRow" unique_id=762714846]
 layout_mode = 2
 size_flags_horizontal = 3
 text = "24565"
 
-[node name="HostButton" type="Button" parent="Center/Column/OnlinePanel"]
+[node name="HostButton" type="Button" parent="Center/Column/OnlinePanel" unique_id=919343567]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "Создать игру"
 
-[node name="JoinRow" type="HBoxContainer" parent="Center/Column/OnlinePanel"]
+[node name="JoinRow" type="HBoxContainer" parent="Center/Column/OnlinePanel" unique_id=1686313527]
 layout_mode = 2
 
-[node name="Address" type="LineEdit" parent="Center/Column/OnlinePanel/JoinRow"]
+[node name="Address" type="LineEdit" parent="Center/Column/OnlinePanel/JoinRow" unique_id=716167805]
 layout_mode = 2
 size_flags_horizontal = 3
 placeholder_text = "IP-адрес хоста, например 192.168.1.5"
 
-[node name="JoinButton" type="Button" parent="Center/Column/OnlinePanel/JoinRow"]
+[node name="JoinButton" type="Button" parent="Center/Column/OnlinePanel/JoinRow" unique_id=1277552873]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "Подключиться"
 
-[node name="Status" type="Label" parent="Center/Column/OnlinePanel"]
+[node name="Status" type="Label" parent="Center/Column/OnlinePanel" unique_id=1131116843]
 custom_minimum_size = Vector2(420, 0)
 layout_mode = 2
 horizontal_alignment = 1
 autowrap_mode = 3
 
-[node name="BackButton" type="Button" parent="Center/Column/OnlinePanel"]
+[node name="BackButton" type="Button" parent="Center/Column/OnlinePanel" unique_id=1083159306]
 layout_mode = 2
 text = "Назад"
