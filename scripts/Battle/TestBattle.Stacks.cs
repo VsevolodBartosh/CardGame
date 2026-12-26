@@ -65,7 +65,7 @@ public partial class TestBattle
 		return string.Join("|",
 			card.Data.Id, card.Player.Name, card.OwnerPlayer?.Name,
 			card.CurrentHealth, card.BonusAttack, card.BonusDefense, card.BonusHealth,
-			card.IsTapped, card.StunTurns, card.ImmobilizedBy?.Name, card.PreparingBy?.Name,
+			card.IsTapped, card.InvisibleTurnsLeft, card.StunTurns, card.ImmobilizedBy?.Name, card.PreparingBy?.Name,
 			card.LaborPaid, ammo, card.ChosenMana, card.StoredCards.Count, card.CostDiscount,
 			card.TempAttack, card.IsPoisoned, card.LaborCount, card.InBuilding?.GetInstanceId(),
 			lanes, role, card.Abilities.Count);

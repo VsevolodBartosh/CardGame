@@ -31,14 +31,13 @@ public static class CardsData
 			Id = "golem",
 			Name = "Голем",
 			ImagePath = "res://art/cards/Golem.png",
-			Health = 12,
-			Attack = 5,
-			Defense = 7,
+			Health = 14,
+			Attack = 4,
+			Defense = 4,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Golem],
-			Cost = [new ManaCost(3, ManaType.Grass, ManaType.Light)],
-			AbilityIds = ["ability_piercing"],
+			Cost = [new ManaCost(2, ManaType.Grass, ManaType.Light)],
 		},
 		new CardData
 		{
@@ -74,6 +73,7 @@ public static class CardsData
 			Name = "Проповедь слова",
 			ImagePath = "res://art/cards/Propoved.png",
 			Types = [CardType.Advantage],
+			GivesFaith = true,
 			AbilityIds = ["ability_manuscripts"],
 		},
 		// ───────── Существа (набор 2) ─────────
@@ -83,9 +83,9 @@ public static class CardsData
 			Id = "zombie",
 			Name = "Зомби",
 			ImagePath = "res://art/cards/Zombie.png",
-			Attack = 4,
-			Defense = 4,
-			Health = 10,
+			Attack = 5,
+			Defense = 3,
+			Health = 9,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Squad, CardTag.Undead],
@@ -112,10 +112,10 @@ public static class CardsData
 			Id = "archer",
 			Name = "Лучник",
 			ImagePath = "res://art/cards/Archer.png",
-			Attack = 2,
+			Attack = 1,
 			Defense = 1,
-			Health = 6,
-			Block = 1,
+			Health = 4,
+			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Human, CardTag.Warrior, CardTag.Soldier],
 			Cost = [new ManaCost(2, ManaType.Gold)],
@@ -142,13 +142,13 @@ public static class CardsData
 			Id = "bandit",
 			Name = "Бандит",
 			ImagePath = "res://art/cards/Bandit.png",
-			Attack = 4,
+			Attack = 3,
 			Defense = 2,
 			Health = 4,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Human, CardTag.Warrior],
-			Cost = [new ManaCost(1, ManaType.Gold, ManaType.Food)],
+			Cost = [new ManaCost(1, ManaType.Gold)],
 			AbilityIds = [AbilitiesData.RetreatId],
 		},
 		new CardData
@@ -177,7 +177,7 @@ public static class CardsData
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Fairy],
-			Cost = [new ManaCost(1, ManaType.Gold, ManaType.Grass)],
+			Cost = [new ManaCost(1, ManaType.Gold, ManaType.Darkness)],
 			AlternativeCosts = [new CostOption { Discard = 1 }],
 			AbilityIds = ["ability_fari_discard", "ability_fari_stun"],
 		},
@@ -213,6 +213,27 @@ public static class CardsData
 		// ───────── Заклинания и чары (набор 2) ─────────
 		new CardData
 		{
+			Id = "falling_star",
+			Name = "Падающая звезда",
+			Cost = [new ManaCost(0, ManaType.Light)],
+			ImagePath = "res://art/cards/StarFall.png",
+			Types = [CardType.Spell],
+			AutoPlayInNextTrophyPhase = true,
+			AbilityIds = ["ability_falling_star"],
+		},
+		new CardData
+		{
+			Id = "blind",
+			Name = "Ослепление",
+			ImagePath = "res://art/cards/Blind.png",
+			Types = [CardType.Spell],
+			Cost = [new ManaCost(1, ManaType.Light)],
+			AlternativeCosts = [new CostOption { Mana = [new ManaCost(2, ManaTypeExtensions.AllTypes)] }],
+			TargetsCreature = true,
+			AbilityIds = ["ability_blind"],
+		},
+		new CardData
+		{
 			Id = "drink_any_cost",
 			Name = "Выпить любой ценой",
 			ImagePath = "res://art/cards/DrinksALL.png",
@@ -245,7 +266,7 @@ public static class CardsData
 			Name = "Зависимость",
 			ImagePath = "res://art/cards/Drunk.png",
 			Types = [CardType.Enchantment],
-			Cost = [new ManaCost(1, ManaType.Grass)],
+			Cost = [new ManaCost(1, ManaTypeExtensions.AllTypes)],
 			AlternativeCosts = [new CostOption { Labor = 2 }],
 			AbilityIds = ["ability_addiction"],
 		},
@@ -258,7 +279,7 @@ public static class CardsData
 			ImagePath = "res://art/cards/ElementalFire.png",
 			Attack = 5,
 			Defense = 5,
-			Health = 10,
+			Health = 8,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Elemental],
@@ -270,14 +291,14 @@ public static class CardsData
 			Id = "water_elemental",
 			Name = "Водный Элементаль",
 			ImagePath = "res://art/cards/ElementalWater.png",
-			Attack = 4,
-			Defense = 4,
+			Attack = 5,
+			Defense = 2,
 			Health = 16,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Elemental],
 			Cost = [new ManaCost(3, ManaType.Water)],
-			AbilityIds = ["ability_water_elemental"],
+			AbilityIds=[AbilitiesData.RetreatId ,"ability_water_elemental"],
 		},
 		new CardData
 		{
@@ -285,8 +306,8 @@ public static class CardsData
 			Name = "Земляной Элементаль",
 			ImagePath = "res://art/cards/ElementalEartch.png",
 			Attack = 3,
-			Defense = 6,
-			Health = 16,
+			Defense = 5,
+			Health = 12,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Elemental],
@@ -298,9 +319,9 @@ public static class CardsData
 			Id = "air_elemental",
 			Name = "Воздушный Элементаль",
 			ImagePath = "res://art/cards/ElementalWing.png",
-			Attack = 3,
-			Defense = 2,
-			Health = 8,
+			Attack = 4,
+			Defense = 3,
+			Health = 10,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Elemental],
@@ -389,7 +410,7 @@ public static class CardsData
 			Name = "Кладбище",
 			ImagePath = "res://art/cards/Kladbishe.png",
 			Types = [CardType.Advantage],
-			LaborCost = 2,
+			LaborCost = 3,
 			AbilityIds = ["ability_graveyard_collect", "ability_graveyard_harvest"],
 		},
 
@@ -399,9 +420,9 @@ public static class CardsData
 			Id = "shadow_beast",
 			Name = "Теневая тварь",
 			ImagePath = "res://art/cards/ShadowDog.png",
-			Attack = 4,
-			Defense = 4,
-			Health = 6,
+			Attack = 3,
+			Defense = 3,
+			Health = 5,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Beast, CardTag.Demon, CardTag.Unclean],
@@ -414,7 +435,7 @@ public static class CardsData
 			Name = "Скавенский раб",
 			ImagePath = "res://art/cards/ScavenRab.png",
 			Attack = 4,
-			Defense = 3,
+			Defense = 0,
 			Health = 4,
 			Block = 0,
 			Types = [CardType.Creature],
@@ -427,8 +448,8 @@ public static class CardsData
 			Id = "plague_monk",
 			Name = "Чумной монах",
 			ImagePath = "res://art/cards/PlagueMonah.png",
-			Attack = 4,
-			Defense = 3,
+			Attack = 5,
+			Defense = 1,
 			Health = 6,
 			Block = 0,
 			Types = [CardType.Creature],
@@ -448,7 +469,7 @@ public static class CardsData
 			Types = [CardType.Creature],
 			Tags = [CardTag.Skaven],
 			Cost = [new ManaCost(2, ManaType.Food)],
-			AbilityIds = [AbilitiesData.RetreatId, "ability_first_strike", "ability_skaven_assassin_raid", "ability_hunger"],
+			AbilityIds = [AbilitiesData.RetreatId, "ability_first_strike", "ability_skaven_assassin_raid", "ability_hunger", "ability_speed"],
 		},
 		new CardData
 		{
@@ -493,6 +514,7 @@ public static class CardsData
 			Types = [CardType.Creature],
 			Tags = [CardTag.Human, CardTag.Priest],
 			Cost = [new ManaCost(1, ManaType.Faith, ManaType.Gold)],
+			GivesFaith = true,
 			AbilityIds = ["ability_preacher"],
 		},
 		new CardData
@@ -507,7 +529,8 @@ public static class CardsData
 			Types = [CardType.Creature],
 			Tags = [CardTag.Human],
 			Cost = [new ManaCost(1, ManaType.Faith, ManaType.Food)],
-			AbilityIds = ["ability_enlightened"],
+			GivesFaith = true,
+			AbilityIds = ["ability_enlightened","ability_otcrovenie"],
 		},
 		new CardData
 		{
@@ -527,13 +550,13 @@ public static class CardsData
 			Id = "miracle_worker",
 			Name = "Чудотворка",
 			ImagePath = "res://art/cards/Chudotforka.png",
-			Attack = 1,
-			Defense = 1,
+			Attack = 0,
+			Defense = 0,
 			Health = 4,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Human, CardTag.Priest],
-			Cost = [new ManaCost(2, ManaType.Faith)],
+			Cost = [new ManaCost(1, ManaType.Faith)],
 			AbilityIds = ["ability_miracle"],
 		},
 		new CardData
@@ -541,9 +564,9 @@ public static class CardsData
 			Id = "fanatics",
 			Name = "Фанатики",
 			ImagePath = "res://art/cards/Fanatiki.png",
-			Attack = 4,
+			Attack = 5,
 			Defense = 4,
-			Health = 8,
+			Health = 10,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Human, CardTag.Warrior],
@@ -568,7 +591,7 @@ public static class CardsData
 			Id = "elementalist",
 			Name = "Элементалист",
 			ImagePath = "res://art/cards/Elemantalist.png",
-			Attack = 2,
+			Attack = 1,
 			Defense = 2,
 			Health = 4,
 			Block = 0,
@@ -605,6 +628,7 @@ public static class CardsData
 			Id = "lifeless_soil_elemental",
 			Name = "Элементаль безжизненной почвы",
 			ImagePath = "res://art/cards/ElementalAE.png",
+			Block = 1,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Elemental],
 			Cost = [new ManaCost(0, ManaType.Grass)],
@@ -675,6 +699,7 @@ public static class CardsData
 			Name = "Бессоница",
 			ImagePath = "res://art/cards/Bessonica.png",
 			Types = [CardType.Enchantment],
+			Cost = [new ManaCost(1, ManaType.Light, ManaType.Darkness)],
 			AbilityIds = ["ability_insomnia"],
 		},
 		new CardData
@@ -692,6 +717,31 @@ public static class CardsData
 				return x == 0 ? [] : [new ManaCost(2 * x, ManaType.Fire, ManaType.Light)];
 			},
 			AbilityIds = ["ability_incineration"],
+		},
+		new CardData
+		{
+			Id = "guardian_angel",
+			Name = "Ангел хранитель",
+			ImagePath = "res://art/cards/AngelGuard.png",
+			Types = [CardType.Enchantment],
+			Cost = [new ManaCost(2, ManaType.Light)],
+			AbilityIds = ["ability_guardian_angel"],
+		},
+		new CardData
+		{
+			Id = "angel_guardian_avatar",
+			Name = "Аватар ангела хранителя",
+			ImagePath = "res://art/cards/AngelGuard.png",
+			Attack = 0,
+			Defense = 0,
+			Health = 6,
+			Block = 0,
+			Types = [CardType.Creature],
+			Tags = [CardTag.Spirit, CardTag.Deity],
+			Cost = [new ManaCost(2, ManaType.Light)],
+			IsToken = true,
+			InDraft = false,
+			AbilityIds = ["ability_always_immobilized"],   // «Неподвижность» = не может нападать
 		},
 		new CardData
 		{
@@ -745,7 +795,7 @@ public static class CardsData
 		new CardData
 		{
 			Id = "akame_blade",
-			Name = "Бритва Акаме",
+			Name = "Бритва Оккаме",
 			ImagePath = "res://art/cards/Britfa.png",
 			Types = [CardType.Equipment],
 			LaborCost = 2,
@@ -779,10 +829,7 @@ public static class CardsData
 			Types = [CardType.Creature],
 			Tags = [CardTag.Human],
 			Cost = [new ManaCost(1, ManaType.Food)],
-			UpgradeCost = [new ManaCost(1, ManaTypeExtensions.AllTypes)],
-			UpgradePlaysOnSecondLine = true,
-			TransformToId = "white_wolf_curse",
-			AbilityIds = ["ability_flash"],
+			AbilityIds = ["ability_flash", "ability_cursed_hunter_upgrade","ability_cursed_hunter_transform"],
 		},
 		new CardData
 		{
@@ -794,10 +841,9 @@ public static class CardsData
 			Health = 10,
 			Block = 0,
 			Types = [CardType.Creature],
-			Tags = [CardTag.Beast],
-			TransformToId = "cursed_hunter",             
+			Tags = [CardTag.Beast],            
 			InDraft = false,                              
-			AbilityIds = ["ability_wolf_rampage"],
+			AbilityIds = ["ability_wolf_rampage", "ability_wolf_curse_transform"],
 		},
 		new CardData
 		{
@@ -850,8 +896,7 @@ public static class CardsData
 			Health = 10,
 			Door = 3,
 			Types = [CardType.Building],
-			LaborCost = 4,
-			AlternativeCosts = [new CostOption { Mana = [new ManaCost(2, ManaType.Darkness)] }],
+			Cost = [new ManaCost(2, ManaType.Darkness)],
 			AbilityIds = ["ability_hut_vanish"],
 		},
 		new CardData
@@ -862,8 +907,7 @@ public static class CardsData
 			Health = 10,
 			Door = 2,
 			Types = [CardType.Building],
-			LaborCost = 3,
-			Cost = [new ManaCost(3, ManaType.Grass)],
+			Cost = [new ManaCost(2, ManaType.Grass)],
 			AbilityIds = ["ability_bath_rules", "ability_bath_wash", "ability_bath_cleanse"],
 		},
 		new CardData
@@ -874,7 +918,7 @@ public static class CardsData
 			Health = 8,
 			Door = 0,
 			Types = [CardType.Building],
-			LaborCost = 4,
+			LaborCost = 2,
 			AbilityIds = ["ability_watch_post"],
 		},
 
@@ -887,14 +931,14 @@ public static class CardsData
 			ImagePath = "res://art/cards/Vizir.png",
 			Attack = 2,
 			Defense = 3,
-			Health = 8,
+			Health = 6,
 			Block = 0,
 			Types = [CardType.Creature],
 			Tags = [CardTag.Human, CardTag.Priest],
 			IsHero = true,
 			Cost = [new ManaCost(6, ManaType.Gold)],
 			AlternativeCosts = [new CostOption { Mana = [new ManaCost(4, ManaType.Faith)] }],
-			AbilityIds = ["ability_vizier_mass", "ability_vizier_turn_assassin", "ability_vizier_recruit"],
+			AbilityIds = ["ability_vizier_guards", "ability_vizier_mass", "ability_vizier_turn_assassin", "ability_vizier_recruit"],
 		},
 		new CardData
 		{
@@ -969,9 +1013,6 @@ public static class CardsData
 	/// <summary>Карта оплаты для типа маны или null, если её нет (например, для веры).</summary>
 	public static CardData FindPayment(ManaType type) => All.FirstOrDefault(c => c.PaymentManaType == type);
 	
-	public static bool GivesFaith(CardData c) =>
-		c.Cost.Any(mc => mc.Types.Contains(ManaType.Faith))
-		|| c.AbilityIds.Contains("ability_manuscripts");
 		
 	private static CardData PaymentCard(ManaType type) => new()
 	{

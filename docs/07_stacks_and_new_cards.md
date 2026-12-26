@@ -9,7 +9,7 @@ scripts/Data/
 │                        OnOwnerPlayedCard, OnAttackDeclared; ShotInfo.SelfDamage
 ├── AbilitiesData.cs   + Shot(..., selfDamage), способности новых карт
 └── CardsData.cs       + 4 элементаля, Легион (+ «Легион (чары)»), Тень вечной ночи,
-                         Необыкновенное животное, Гадство, Множественный взор, Кладбище
+						 Необыкновенное животное, Гадство, Множественный взор, Кладбище
 scripts/Cards/
 ├── Card.cs            + стопка (StackLeader, StackMembers, NoStack), двойной клик, OwnerPlayer,
 │                        бонусы характеристик, лечение, StoredCards, CostDiscount, PlayedPhase

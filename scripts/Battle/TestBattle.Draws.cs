@@ -98,7 +98,7 @@ public partial class TestBattle
 		pile.Cards.RemoveAt(index);
 		pile.Graveyard?.Heal(0); // Обновить число [N] на кладбище.
 
-		CreateCard(id, player, player.Hand);
+		AnimateDraw(CreateCard(id, player, player.Hand), Point((Godot.Control)pile.Graveyard ?? pile.Owner.DiscardButton));
 		ShowHint($"{player.Name} взял ({pile.Title}) «{CardsData.Get(id).Name}».");
 	}
 

@@ -13,7 +13,7 @@ namespace CardGame;
 public partial class Card : Control
 {
 	/// <summary>Обычный размер карты: в руке, в окнах драфта, сброса и преимуществ.</summary>
-	public static readonly Vector2 NormalSize = new(70, 84);
+	public static readonly Vector2 NormalSize = new(70, 98);
 
 	/// <summary>Повёрнутая карта шире: её высота по горизонтали плюс небольшой отступ.</summary>
 	public const float TappedExtraWidth = 4f;
@@ -27,7 +27,7 @@ public partial class Card : Control
 	/// <summary>
 	/// Поменять размер карты. Рамка Frame стоит по центру карты, поэтому меняем её отступы от центра
 	/// (±половина ширины и высоты) и точку поворота (pivot) — центр рамки.
-	/// Картинка внутри растягивается сама (size_flags_vertical = Expand), полоска характеристик остаётся той же высоты.
+	/// Характеристики и значки масштабируются вместе с изображением.
 	/// </summary>
 	public void SetBaseSize(Vector2 size)
 	{
@@ -135,7 +135,16 @@ public partial class Card : Control
 
 	/// <summary>Здание, внутри которого стоит это существо. null — существо не в здании.</summary>
 	public Card InBuilding { get; private set; }
+	
+	/// <summary>Существо, к которому прикреплена эта карта (чары/снаряжение). null — не прикреплена.</summary>
+	public Card HostCard { get; private set; }
+	
+	/// <summary>Для чар «Ангел хранитель»: аватар, созданный этими чарами. null — не Ангел.</summary>
+	public Card GuardianAvatar { get; set; }
 
+	/// <summary>Для аватара: чары «Ангел хранитель», создавшие его. null — не аватар.</summary>
+	public Card LinkedEnchantment { get; set; }
+	
 	/// <summary>Существо внутри здания обведено серым (поверх обычной рамки цвета стороны).</summary>
 	public void SetInBuilding(Card building)
 	{
@@ -176,10 +185,14 @@ public partial class Card : Control
 	public IReadOnlyList<Card> Attachments => _attachments;
 
 	/// <summary>Атака с учётом прикреплённых карт, постоянных, временных и «живых» бонусов.</summary>
-	public int Attack => Data.Attack + BonusAttack + TempAttack + Dynamic.Attack
-		+ _attachments.SelectMany(a => a.Abilities).Sum(a => a.AttackBonus);
+	public int Attack => IsBlinded ? RawAttack / 2 : RawAttack;
 
-	public int Defense => Data.Defense + BonusDefense + TempDefense + Dynamic.Defense
+	private int RawAttack => Data.Attack + BonusAttack + TempAttack + Dynamic.Attack
+		+ _attachments.SelectMany(a => a.Abilities).Sum(a => a.AttackBonus);
+	
+	public int Defense => IsBlinded ? RawDefense / 2 : RawDefense;
+	
+	private int RawDefense => Data.Defense + BonusDefense + TempDefense + Dynamic.Defense
 		+ _attachments.SelectMany(a => a.Abilities).Sum(a => a.DefenseBonus);
 
 	public int Block => Data.Block + Dynamic.Block;
@@ -207,6 +220,11 @@ public partial class Card : Control
 	{
 		TempAttack = 0;
 		TempDefense = 0;
+		if (IsBlinded)
+		{
+			IsBlinded = false;
+			BlindedBy = null;
+		}
 		if (_tempAbilities.Count > 0)
 		{
 			_tempAbilities.Clear();
@@ -262,7 +280,26 @@ public partial class Card : Control
 		IsPoisoned = poisoned;
 		Refresh();
 	}
+	/// <summary>Ослепление до конца хода: теряет половину атаки и защиты, цель атак/выстрелов перенаправляется.</summary>
+	public bool IsBlinded { get; private set; }
 
+	/// <summary>Кто наложил Ослепление. Нужно для проверки «цель под контролем наложившего».</summary>
+	public PlayerState BlindedBy { get; private set; }
+
+	public void SetBlinded(PlayerState by)
+	{
+		IsBlinded = true;
+		BlindedBy = by;
+		Refresh();
+	}
+
+	public void ClearBlinded()
+	{
+		if (!IsBlinded) return;
+		IsBlinded = false;
+		BlindedBy = null;
+		Refresh();
+	}
 	/// <summary>Сколько раз существо поворачивали, чтобы оплатить труд.</summary>
 	public int LaborCount { get; set; }
 
@@ -303,6 +340,12 @@ public partial class Card : Control
 
 	/// <summary>Номер фазы, в которую карта вышла на поле (для «Гадства»).</summary>
 	public int PlayedPhase { get; set; } = -1;
+	
+	/// <summary>
+	/// Карта получена в руку и ждёт авто-розыгрыша в следующую фазу трофеев владельца.
+	/// true → при входе в трофеи владельца разыграется сама (Падающая звезда).
+	/// </summary>
+	public bool AutoPlayTrophyPending { get; set; }
 	
 	/// <summary>
 	/// Тип фазы, в начале которой произойдёт следующая трансформация.
@@ -352,6 +395,9 @@ public partial class Card : Control
 	}
 
 	public bool IsHero => Data.IsHero;
+	
+	/// <summary>Снаряжение проклятое: снять вручную нельзя (Крылья Икара, Бритва Акаме).</summary>
+	public bool IsCursed => HasAny(a => a.Cursed);
 	
 	/// <summary>
 	/// Суммарная стоимость карты в мане: Cost + LaborCost/2 (2 труда = 1 мана, с округлением вниз).
@@ -447,16 +493,10 @@ public partial class Card : Control
 	private Control _back;
 	private TextureRect _image;
 	private ColorRect _manaMark;
-	private HBoxContainer _chips;
+	private Control _chips;
 	private Label _laborLabel;
 	private Label _typeLabel;
 	private Label _badge;
-	private Control _stats;
-	private Label _attack;
-	private Label _defense;
-	private Label _health;
-	private Label _block;
-
 	private StyleBoxFlat _frameStyle;
 	private Color _normalBorder;
 
@@ -470,15 +510,12 @@ public partial class Card : Control
 		_back = GetNode<Control>("Frame/Back");
 		_image = GetNode<TextureRect>("Frame/Front/Image");
 		_manaMark = GetNode<ColorRect>("Frame/Front/Image/ManaMark");
-		_chips = GetNode<HBoxContainer>("Frame/Front/Image/Chips");
+		_chips = GetNode<Control>("Frame/Front/Image/Chips");
 		_laborLabel = GetNode<Label>("Frame/Front/Image/LaborLabel");
 		_typeLabel = GetNode<Label>("Frame/Front/TypeLabel");
 		_badge = GetNode<Label>("Frame/Front/Image/Badge");
-		_stats = GetNode<Control>("Frame/Front/Stats");
-		_attack = GetNode<Label>("Frame/Front/Stats/Attack");
-		_defense = GetNode<Label>("Frame/Front/Stats/Defense");
-		_health = GetNode<Label>("Frame/Front/Stats/Health");
-		_block = GetNode<Label>("Frame/Front/Stats/Block");
+		_image.Draw += () => CardOverlay.Draw(_image, this);
+		_image.Resized += LayoutChips;
 
 		// Копия стиля рамки, чтобы подсветка одной карты не красила все.
 		_frameStyle = (StyleBoxFlat)_frame.GetThemeStylebox("panel").Duplicate();
@@ -505,7 +542,7 @@ public partial class Card : Control
 		Refresh();
 	}
 
-	public bool HasAbility(string abilityId) => Data.AbilityIds.Contains(abilityId);
+	public bool HasAbility(string abilityId) => Abilities.Any(a => a.Id == abilityId);
 
 	/// <summary>true: видна только рубашка, false: лицевая сторона.</summary>
 	public void SetFaceDown(bool faceDown)
@@ -549,12 +586,16 @@ public partial class Card : Control
 	{
 		attachment.GetParent()?.RemoveChild(attachment);
 		_attachments.Add(attachment);
+		attachment.HostCard = this;
 		Refresh();
 	}
 
 	public void Detach(Card attachment)
 	{
+		if (IsInsideTree() && VisibleToViewer)
+			attachment.Depart((StackLeader ?? this).VisualCenter);
 		_attachments.Remove(attachment);
+		attachment.HostCard = null;
 		Refresh();
 	}
 
@@ -722,16 +763,11 @@ public partial class Card : Control
 		if (Data == null)
 			return;
 		if (_frame != null)
-			_frame.Visible = _visibilityForViewer;
+			_frame.Visible = VisibleToViewer;
 
 		_image.Texture = GD.Load<Texture2D>(Data.ImagePath);
 
-		// Характеристики есть только у существ. У карты оплаты в центре квадрат цвета маны,
-		// у остальных внизу подписан тип.
-		// У здания вместо четырёх характеристик две: прочность (зелёная, как здоровье) и дверь (серая, как блок).
-		_stats.Visible = IsCreature || IsBuilding;
-		_attack.Visible = !IsBuilding;
-		_defense.Visible = !IsBuilding;
+		_image.QueueRedraw();
 		_manaMark.Visible = Data.IsPayment;
 		if (Data.PaymentManaType is { } manaType)
 			_manaMark.Color = manaType.ToColor();
@@ -741,33 +777,9 @@ public partial class Card : Control
 		_laborLabel.Visible = LaborPaid > 0;
 		_laborLabel.Text = $"Труд {LaborPaid}";
 
-		// Значок внизу картинки: герой и/или обездвиженное существо.
-		var badges = new List<string>();
-		if (IsBuilding)
-			badges.Add("Здание");
-		if (IsHero)
-			badges.Add("Герой");
-		if (IsImmobilized)
-			badges.Add("Обезд.");
-		if (IsPreparing)
-			badges.Add("Подг.");
-		if (IsStunned)
-			badges.Add("Оглуш.");
-		if (IsPoisoned)
-			badges.Add("Отрав.");
-		if (StackMembers.Count > 0)
-			badges.Add($"×{StackMembers.Count + 1}");
-		if (StoredCards.Count > 0)
-			badges.Add($"[{StoredCards.Count}]");
-		if (IsInvisible)
-			badges.Add($"Невид.({InvisibleTurnsLeft})");
-		_badge.Visible = badges.Count > 0;
-		_badge.Text = string.Join(" ", badges);
-
-		_attack.Text = Attack.ToString();
-		_defense.Text = Defense.ToString();
-		_health.Text = CurrentHealth.ToString();
-		_block.Text = IsBuilding ? DoorLeft.ToString() : Block.ToString();
+		_badge.Text = StoredCards.Count > 0 ? $"[{StoredCards.Count}]"
+			: IsHero ? "Герой" : IsBuilding ? "Здание" : "";
+		_badge.Visible = _badge.Text.Length > 0;
 
 		UpdateChips();
 	}
@@ -777,7 +789,7 @@ public partial class Card : Control
 	public bool IsInvisible => InvisibleTurnsLeft > 0;
 
 	// Флаг видимости для текущего наблюдателя. По умолчанию карта видна всем.
-	private bool _visibilityForViewer = true;
+	public bool VisibleToViewer { get; private set; } = true;
 
 	public void SetInvisible(int turns)
 	{
@@ -822,14 +834,13 @@ public partial class Card : Control
 
 	/// <summary>
 	/// Показать или скрыть карту для наблюдателя.
-	/// Скрываем через _frame.Visible, а не SelfModulate — так карта не рисуется совсем
-	/// (как ZeroCard в LaneCards), но продолжает занимать слот в LaneCards.
-	/// MouseFilter.Ignore — чтобы оппонент не мог ни кликнуть по ней, ни случайно перетащить.
+	/// Сохраняем общий игровой слот. LaneCards пропускает скрытую карту только при отображении.
 	/// </summary>
 	public void SetVisibilityForViewer(bool visible)
 	{
-		if (_visibilityForViewer == visible) return;
-		_visibilityForViewer = visible;
+		if (VisibleToViewer == visible) return;
+		VisibleToViewer = visible;
+		if (GetParent() is LaneCards lane) lane.QueueSort();
 
 		if (IsNodeReady() && _frame != null)
 			_frame.Visible = visible;
@@ -837,7 +848,6 @@ public partial class Card : Control
 		MouseFilter = visible ? MouseFilterEnum.Stop : MouseFilterEnum.Ignore;
 	}
 
-	// Значки прикреплённых карт в углу картинки: первая буква типа, подсказка — название.
 	private void UpdateChips()
 	{
 		foreach (Node chip in _chips.GetChildren())
@@ -848,18 +858,29 @@ public partial class Card : Control
 
 		foreach (Card attachment in _attachments)
 		{
-			var chip = new Button
+			// Прозрачная область клика поверх нарисованного значка.
+			var chip = new TextureButton
 			{
-				Text = attachment.Data.Types.FirstOrDefault().ToRussian()[..1],
 				TooltipText = attachment.Data.Name,
-				CustomMinimumSize = new Vector2(16, 16),
 				FocusMode = FocusModeEnum.None,
-				// Pass: клик достаётся значку, а брошенная на значок карта «проваливается» к самой карте.
 				MouseFilter = MouseFilterEnum.Pass,
+				MouseDefaultCursorShape = CursorShape.PointingHand,
 			};
-			chip.AddThemeFontSizeOverride("font_size", 9);
 			chip.Pressed += () => EmitSignal(SignalName.AttachmentClicked, attachment);
 			_chips.AddChild(chip);
+		}
+		LayoutChips();
+	}
+
+	private void LayoutChips()
+	{
+		int count = _chips.GetChildCount();
+		for (int i = 0; i < count; i++)
+		{
+			Rect2 rect = CardOverlay.AttachmentRect(_image.Size, i, count);
+			var chip = _chips.GetChild<Control>(i);
+			chip.Position = rect.Position;
+			chip.Size = rect.Size;
 		}
 	}
 }

@@ -108,6 +108,9 @@ public sealed class AbilityData
 	/// <summary>Срабатывает, когда карту разыграли.</summary>
 	public Action<AbilityContext> OnPlayed { get; init; }
 
+	/// <summary>При надевании снаряжения из руки или с поля.</summary>
+	public Action<AbilityContext> OnEquipped { get; init; }
+
 	/// <summary>
 	/// Срабатывает в начале фазы трофеев. У чар и снаряжения — в трофеи владельца существа,
 	/// к которому они прикреплены; у преимущества — в трофеи его владельца.
@@ -146,8 +149,8 @@ public sealed class AbilityData
 	/// <summary>Миг: существо можно разыграть в любую фазу.</summary>
 	public bool Flash { get; init; }
 
-	/// <summary>Нападая на существо, после схватки оглушает того, с кем билось.</summary>
-	public bool StunsWhenAttacking { get; init; }
+	/// <summary>После нанесения положительного урона в схватке, включая защиту.</summary>
+	public Action<AbilityContext> OnDamageDealt { get; init; }
 	
 	/// <summary>Выстрел. null — у способности нет выстрела.</summary>
 	public ShotInfo Shot { get; init; }
@@ -157,7 +160,13 @@ public sealed class AbilityData
 
 	/// <summary>Нападение этого существа нельзя заблокировать.</summary>
 	public bool Unblockable { get; init; }
-
+	
+	/// <summary>
+	/// Проклятое снаряжение: пока надето, его нельзя снять с существа вручную.
+	/// Смерть хоста, возврат в руку и другие внешние эффекты работают как обычно.
+	/// </summary>
+	public bool Cursed { get; init; }
+	
 	/// <summary>Порчеустойчивость: не может быть целью вражеских заклинаний, чар и способностей (кроме выстрела).</summary>
 	public bool Hexproof { get; init; }
 
@@ -188,17 +197,23 @@ public sealed class AbilityData
 	public bool AlwaysImmobilized { get; init; }
 	
 	/// <summary>
-	/// Отступление: когда на существо нападают, оно вместо боя отходит на 1 линию назад.
+	/// Отступление: цель отходит на одну линию, затем проверяется дальность нападения.
 	/// </summary>
 	public bool Retreat { get; init; }
 	
+	/// <summary>
+	/// Бессонница: в конце каждой фазы разворачивает существо, к которому прикреплена, если оно повёрнуто.
+	/// Каждый такой разворот наносит существу урон (1, 2, 3…), счётчик сбрасывается в снабжение.
+	/// </summary>
+	public bool UntapsAtPhaseEnd { get; init; }
+
 	/// <summary>
 	/// Бдительность: существо не поворачивается, когда атакует существо или здание.
 	/// </summary>
 	public bool Vigilance { get; init; }
 	/// <summary>
-	/// В начале своей фазы атаки существо автоматически атакует случайное существо
-	/// в радиусе 1 ряда (независимо от владельца), если может. Атаку нельзя отменить.
+	/// В начале каждой фазы атаки существо автоматически атакует ближайшее существо
+	/// в пределах дальности атаки (независимо от владельца), если может. Атаку нельзя отменить.
 	/// </summary>
 	public bool AutoAttacksNearestCreature { get; init; }
 	
@@ -208,6 +223,26 @@ public sealed class AbilityData
 	/// </summary>
 	public bool NeutralSpellsAreFire { get; init; }
 	
+	/// <summary>
+	/// Стоимость усиления при розыгрыше из руки. Пусто — усиления нет.
+	/// Усиление — отдельный вариант оплаты поверх обычной цены.
+	/// </summary>
+	public ManaCost[] UpgradeCost { get; init; } = [];
+
+	/// <summary>Если выбрано усиление — разыграть карту на вторую линию владельца.</summary>
+	public bool UpgradePlaysOnSecondLine { get; init; }
+
+	/// <summary>
+	/// В кого трансформируется карта в начале соответствующей фазы. null — не трансформируется.
+	/// </summary>
+	public string TransformToId { get; init; }
+	
+	/// <summary>
+	/// Способность создаёт новых существ (Легион, Крысиный выводок, Призыв стихии).
+	/// «Хозяин кладбища» не позволяет активировать такие способности из чужого сброса и кладбища.
+	/// </summary>
+	public bool CreatesCreatures { get; init; }
+
 	// ───────── Свойства зданий ─────────
 
 	/// <summary>Форпост: существ выбранного типа можно разыгрывать прямо внутрь, здание платит 1 ману их цены.</summary>
@@ -251,10 +286,10 @@ public sealed class AbilityData
 	/// <summary>Владелец этого существа разыграл другую карту. Target — разыгранная карта.</summary>
 	public Action<AbilityContext> OnOwnerPlayedCard { get; init; }
 
-	/// <summary>Это существо объявило нападение на существо. Target — атакованное существо.</summary>
+	/// <summary>Это существо объявило нападение на существо. Target — атакованное существо, TargetLane — линия атаки после отступления.</summary>
 	public Action<AbilityContext> OnAttackDeclared { get; init; }
 
-	/// <summary>Это существо напало на существо и схватка состоялась (Чумной монах). Target — атакованное существо.</summary>
+	/// <summary>Это существо напало на существо и схватка состоялась (Чумной монах). Target — атакованное существо, TargetLane — линия атаки после отступления.</summary>
 	public Action<AbilityContext> OnAfterAttackFight { get; init; }
 	
 	// <summary>
@@ -283,6 +318,15 @@ public sealed class AbilityData
 	/// <summary>Сколько труда стоит активация.</summary>
 	public int ActivationLaborCost { get; init; }
 
+	/// <summary>Сколько карт из своей руки нужно сбросить, чтобы активировать способность (Месса). Игрок выбирает их кликом.</summary>
+	public int ActivationDiscardCost { get; init; }
+
+	/// <summary>
+	/// Срабатывает один раз в начале игры, если карта выбрана стартовым героем и выставлена на поле (Стражи Визиря).
+	/// Source — герой, Player — его хозяин.
+	/// </summary>
+	public Action<AbilityContext> OnStartingHero { get; init; }
+
 	/// <summary>При активации карта поворачивается, поэтому повёрнутую активировать нельзя.</summary>
 	public bool ActivationTapsSelf { get; init; }
 
@@ -294,7 +338,8 @@ public sealed class AbilityData
 
 	/// <summary>
 	/// Можно активировать, пока карта лежит в сбросе (если игрок контролирует сброс).
-	/// Только для способностей без поворота и без привязки к месту на поле.
+	/// Способности с CreatesCreatures из сброса активировать нельзя. Способность с поворотом можно
+	/// использовать из сброса один раз за действие «Хозяина кладбища» (см. TestBattle._discardTapsUsed).
 	/// </summary>
 	public bool UsableFromDiscard { get; init; }
 

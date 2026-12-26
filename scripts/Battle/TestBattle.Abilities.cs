@@ -45,6 +45,13 @@ public partial class TestBattle
 	/// <summary>Уничтожить существо: здоровье в ноль, уберётся вместе с остальными погибшими.</summary>
 	public void Kill(Card target)
 	{
+		// Копия из сброса или кладбища погибает насовсем: запись изгоняется, как у «Остатков стихии».
+		if (IsDiscardCopy(target))
+		{
+			RemoveFromPile(target);
+			return;
+		}
+
 		target.LastDamageSource = null;
 		target.TakeDamage(target.CurrentHealth);
 	}
@@ -96,8 +103,13 @@ public partial class TestBattle
 		SendToDiscard(attachment);
 	}
 
-	public void MoveCreature(Card creature, Lane lane) => PlaceOnLane(creature, lane);
-
+	public void MoveCreature(Card creature, Lane lane)
+	{
+		PlaceOnLane(creature, lane);
+		CancelInvalidAttacks(creature);
+		RefreshView();
+	}
+	
 	public void DiscardRandomFromHand(PlayerState player)
 	{
 		List<Card> hand = player.Hand.GetChildren().OfType<Card>().ToList();
@@ -112,11 +124,85 @@ public partial class TestBattle
 		player.Discard.Count(id => CardsData.Get(id).Is(CardType.Creature))
 		+ Graveyards(player).Sum(g => g.StoredCards.Count);
 
+	// ───────────── Хозяин кладбища ─────────────
+
+	/// <summary>
+	/// Для каждого игрока: id карт, у которых за это действие «Хозяина кладбища» уже использовали
+	/// способность с поворотом из сброса. Повторно их использовать нельзя. Очищается в снабжение.
+	/// </summary>
+	private readonly Dictionary<PlayerState, List<string>> _discardTapsUsed = new();
+
+	/// <summary>«Хозяин кладбища»: контроль над всеми сбросами до конца хода, список использованных поворотов пуст.</summary>
+	public void TakeControlOfDiscards(PlayerState player)
+	{
+		player.ControlsAllDiscards = true;
+		_discardTapsUsed[player] = [];
+
+		// Труд: по числу существ на кладбищах (игрок контролирует оба).
+		int labor = Players.Select(FindGraveyard).Where(g => g != null).Sum(g => g.StoredCards.Count);
+		if (labor > 0)
+		{
+			_bonusLabor[player] = _bonusLabor.GetValueOrDefault(player) + labor;
+			ShowHint($"«Хозяин кладбища»: получено труда: {labor}.");
+		}
+	}
+
+	/// <summary>
+	/// Труд «Хозяина кладбища»: сколько ещё труда у игрока. Сам идёт на оплату трудом (способности, карты),
+	/// как только она начинается. Сгорает в конце фазы трофеев.
+	/// </summary>
+	private readonly Dictionary<PlayerState, int> _bonusLabor = new();
+
+	private void ApplyBonusLabor(PendingPayment pending)
+	{
+		if (pending.LaborRemaining <= 0 || !_bonusLabor.TryGetValue(pending.Player, out int pool) || pool <= 0)
+			return;
+
+		int used = Math.Min(pool, pending.LaborRemaining);
+		pending.Card.AddLabor(used);
+		_bonusLabor[pending.Player] = pool - used;
+	}
+
+	private bool DiscardTapUsed(PlayerState player, Card card) =>
+		_discardTapsUsed.TryGetValue(player, out List<string> used) && used.Contains(card.Data.Id);
+
+	private void RememberDiscardTap(PlayerState player, Card card)
+	{
+		if (!_discardTapsUsed.TryGetValue(player, out List<string> used))
+			_discardTapsUsed[player] = used = [];
+		used.Add(card.Data.Id);
+	}
+
 	// ───────────── Активация ─────────────
 
 	/// <summary>Карта в игре: на линии или в преимуществах.</summary>
 	private bool IsInPlay(Card card) => LaneOf(card) != null || card.GetParent() == card.Player?.Advantages;
+	
+	/// <summary>Можно ли сейчас снять это снаряжение с существа.</summary>
+	private bool CanUnequip(Card card)
+	{
+		if (!IsLocal(ActingPlayer) || IsBusy) return false;
+		if (!card.Data.Is(CardType.Equipment) || card.HostCard == null) return false;
+		if (card.IsCursed) return false;
+		PlayerState owner = card.OwnerPlayer ?? card.Player;
+		return owner == ActingPlayer;
+	}
 
+	/// <summary>Снять снаряжение с существа: падает на линию, где стояло существо.</summary>
+	private void OnUnequipRequested(Card attachment)
+	{
+		if (!CanUnequip(attachment)) return;
+
+		Card host = attachment.HostCard;
+		Lane hostLane = host != null ? LaneOf(host) : null;
+		if (hostLane == null) return;
+
+		host.Detach(attachment);              // HostCard = null
+		hostLane.Cards.AddChild(attachment);  // падает на линию хоста
+
+		AfterAsyncEffect();
+	}
+	
 	private IEnumerable<AbilityData> ActivatableAbilities(Card card, bool fromDiscard = false) =>
 		card.Abilities.Where(a => CanActivate(card, a, fromDiscard));
 
@@ -127,39 +213,52 @@ public partial class TestBattle
 	/// </summary>
 	private bool CanActivate(Card card, AbilityData ability, bool fromDiscard = false)
 	{
-		// Оглушённое существо не может использовать способности.
 		if (ability.OnActivated == null || IsBusy || card.IsStunned)
 			return false;
 
 		PlayerState player = ActingPlayer;
 		bool inPlay = IsInPlay(card);
 
-		// Способности Бани может активировать и тот, чьё существо стоит внутри.
 		bool occupant = ability.UsableByOccupants && Occupants(card).Any(c => c.Player == player);
 		if (inPlay && card.Player != player && !occupant)
 			return false;
+
+		bool activatedFromDiscard = false;
 		if (!inPlay)
 		{
-			// Из сброса: из любого при контроле над сбросами (Барон) или из своего — для особых способностей (Тень).
-			// Кладбище для Барона — тоже сброс; Тень из кладбища не возвращается (это способность не Барона).
-			bool fromAnyDiscard = fromDiscard && ability.UsableFromDiscard && player.ControlsAllDiscards;
-			bool fromOwnDiscard = fromDiscard && ability.UsableFromOwnDiscard && card.Player == player && card.SourceGraveyard == null;
+			// Барон: любая способность из любого сброса, кроме создающих существ.
+			// Способность с поворотом: не больше одного раза на карту за действие «Хозяина кладбища».
+			bool fromAnyDiscard = fromDiscard && player.ControlsAllDiscards && !ability.CreatesCreatures
+				&& !(ability.ActivationTapsSelf && DiscardTapUsed(player, card));
+			// Тень вечной ночи: своя способность из своего сброса.
+			bool fromOwnDiscard = fromDiscard && ability.UsableFromOwnDiscard
+				&& card.Player == player && card.SourceGraveyard == null;
 			if (!fromAnyDiscard && !fromOwnDiscard)
 				return false;
+			activatedFromDiscard = true;
 		}
 
-		// Поворот и «соседняя линия» требуют, чтобы карта стояла на поле.
-		// Подготовка не даёт поворачиваться, поэтому способности с поворотом недоступны.
-		if (ability.ActivationTapsSelf && (!inPlay || card.IsTapped || card.IsPreparing))
+		// Порог поворота: применяется только к картам на поле.
+		// Из сброса временная копия всё равно уничтожается после активации — «порот» теряется.
+		if (!activatedFromDiscard && ability.ActivationTapsSelf && (!inPlay || card.IsTapped || card.IsPreparing))
 			return false;
-		if (ability.ActivationTarget is ActivationTarget.AdjacentCreature or ActivationTarget.AnyLane or ActivationTarget.ShotTarget
+
+		// Таргет по позиции — карте самой нужно быть на поле.
+		if (ability.ActivationTarget is ActivationTarget.AdjacentCreature or ActivationTarget.AnyLane
+				or ActivationTarget.ShotTarget
 			&& LaneOf(card) == null)
 			return false;
 		if (ability.ActivationTarget == ActivationTarget.CreatureInThisBuilding && !Occupants(card).Any())
 			return false;
 
+		// Сброс карт из руки (Месса): в руке должно хватать карт.
+		if (ability.ActivationDiscardCost > 0 && HandCardCount(player) < ability.ActivationDiscardCost)
+			return false;
+
 		return ability.ActivationCondition?.Invoke(Context(card, player, null)) ?? true;
 	}
+
+	private static int HandCardCount(PlayerState player) => player.Hand.GetChildren().OfType<Card>().Count();
 
 	/// <summary>
 	/// Активировать способность (у обоих игроков, по команде).
@@ -222,19 +321,43 @@ public partial class TestBattle
 		ManaCost[] cost = [.. ability.ActivationCost, .. extraCost ?? []];
 
 		int count = sources.Count;
-		while (count > 1 && !ManaPayment.CanPay(ManaPayment.ToUnits(Repeat(cost, count)), player.Mana))
+		while (count > 1 && (!ManaPayment.CanPay(ManaPayment.ToUnits(Repeat(cost, count)), player.Mana)
+			|| HandCardCount(player) < ability.ActivationDiscardCost * count))
 			count--;
 
 		List<Card> active = sources.Take(count).ToList();
 		StartPayment(active[0], player, Repeat(cost, count), ability.ActivationLaborCost * count,
-			fromHand: false, tempSource: temp,
+			fromHand: false, tempSource: temp, discard: ability.ActivationDiscardCost * count,
 			onComplete: () =>
 			{
 				foreach (Card source in active)
 				{
 					if (ability.ActivationTapsSelf)
+					{
 						source.SetTapped(true);
-					ability.OnActivated(Context(source, player, target, lane));
+						if (temp)
+							RememberDiscardTap(player, source); // Из сброса: эту карту больше не повернуть.
+					}
+					Card effectiveTarget = target;
+
+					// Ослепление: только для выстрелов.
+					if (ability.Shot != null && source.IsBlinded && source.BlindedBy != null
+						&& effectiveTarget != null && effectiveTarget.Player == source.BlindedBy)
+					{
+						Card redirected = PickBlindRedirectTarget(
+							source, effectiveTarget, source.BlindedBy,
+							ShotDistance(source, ability.Shot));
+						if (redirected != null)
+							effectiveTarget = redirected;
+					}
+
+					// Redirect на Ангела хранителя.
+					effectiveTarget = ResolveTargetRedirect(effectiveTarget, player);
+
+					(source.HostCard ?? source.StackLeader ?? source).Shake();
+					if (effectiveTarget is { IsCreature: true } && effectiveTarget != source)
+						(effectiveTarget.StackLeader ?? effectiveTarget).Shake();
+					ability.OnActivated(Context(source, player, effectiveTarget, lane));
 				}
 			});
 	}
@@ -258,6 +381,14 @@ public partial class TestBattle
 	private void TryChooseTarget(Lane lane, Card creature)
 	{
 		Targeting t = _targeting;
+		// Redirect to avatar BEFORE validation.
+		creature = ResolveTargetRedirect(creature, t.Player);
+		if (creature != null)
+			lane = LaneOf(creature);
+			
+		if (creature is { IsCreature: true } && t.Ability.ActivationTarget != ActivationTarget.ShotTarget
+			&& !CanBeTargetedBy(creature, t.Player))
+			Shield(creature);
 		if (lane == null || !IsValidTarget(t, lane, creature))
 			return;
 
@@ -282,10 +413,7 @@ public partial class TestBattle
 
 		return t.Ability.ActivationTarget switch
 		{
-			ActivationTarget.FriendlyHumanCreature => creature != null 
-				&& creature.Player == t.Player 
-				&& creature.Data.Has(CardTag.Human)
-				&& !creature.IsHero,
+			ActivationTarget.FriendlyHumanCreature => CanBeTurnedIntoAssassin(creature) && creature.Player == t.Player,
 			ActivationTarget.AnyLane => lane != LaneOf(t.Source),
 			ActivationTarget.AnyNonHeroCreature => creature is { IsHero: false },
 			ActivationTarget.AdjacentCreature => creature != null && LaneOf(t.Source).IsAdjacentTo(lane),

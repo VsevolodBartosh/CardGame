@@ -25,15 +25,38 @@ public partial class TestBattle
 	/// </summary>
 	private void ResolveFights()
 	{
-		var retreated = new HashSet<Card>();
-		foreach (Attack attack in _attacks.Where(a => !a.IsDefended && a.TargetCard is { IsCreature: true }))
+		// Атаки могли стать невалидными (телепорт, обездвиживание) — отменяем до расчёта.
+		foreach (Attack attack in _attacks.ToList())
 		{
-			Card target = attack.TargetCard;
-			if (retreated.Contains(target) || (target.HasRetreat && TryRetreat(target)))
-			{
+			if (IsAttackStillValid(attack)) continue;
+			_attacks.Remove(attack);
+			if (attack.TappedAttacker && IsInstanceValid(attack.Attacker) && !attack.Attacker.IsDead)
+				attack.Attacker.SetTapped(false);
+			if (!_attacks.Any(a => a.Attacker == attack.Attacker))
+				ReturnToSlotBeforeAttack(attack.Attacker);
+		}
+		// Защитник мог получить невидимость уже после объявления блока.
+		foreach (Card defender in _attacks.SelectMany(a => a.Defenders))
+			defender.ClearInvisibility();
+		CaptureCombat();
+		// Сначала все цели отходят по одному разу, затем проверяем дальность с новых позиций.
+		var undefended = _attacks.Where(a => !a.IsDefended && a.TargetCard is { IsCreature: true }).ToList();
+		var retreated = new HashSet<Card>();
+		foreach (Card target in undefended.Select(a => a.TargetCard).Distinct())
+		{
+			if (target.HasRetreat && TryRetreat(target))
 				retreated.Add(target);
-				attack.TargetRetreated = true;
-			}
+		}
+
+		foreach (Attack attack in undefended)
+		{
+			if (!retreated.Contains(attack.TargetCard)) continue;
+			Lane destination = LaneOf(attack.TargetCard);
+			int distance = Math.Abs(LaneOf(attack.Attacker).Row - destination.Row);
+			if (distance <= AttackRange(attack.Attacker))
+				attack.TargetLane = destination;
+			else
+				attack.TargetRetreated = true; // Нападающий доходит только до прежней линии цели.
 		}
 
 		var plan = new FightPlan();
@@ -75,45 +98,43 @@ public partial class TestBattle
 		foreach ((Card card, int amount, Card source) in plan.Totals())
 			ApplyDamage(card, amount, source);
 
-		// После схватки: Фари оглушает тех, с кем билась; Чумной монах отравляет всех.
-		foreach ((Attack attack, List<Card> victims) in fights)
+		// Суммарный урон сохраняет только последнего нападающего. Для эффектов важен каждый источник.
+		foreach (var (source, victim) in plan.DamagingPairs())
+			foreach (AbilityData ability in source.Abilities)
+				ability.OnDamageDealt?.Invoke(Context(source, source.Player, victim, LaneOf(victim)));
+
+		foreach (var (attack, _) in fights)
 		{
 			Card attacker = attack.Attacker;
 			if (attack.TargetCard is not { IsCreature: true })
 				continue;
 
-			if (attacker.HasAny(a => a.StunsWhenAttacking))
-			{
-				foreach (Card victim in victims.Where(v => v.IsCreature && !v.IsDead))
-					Stun(victim, 1);
-			}
-
 			foreach (AbilityData ability in attacker.Abilities)
-				ability.OnAfterAttackFight?.Invoke(Context(attacker, attacker.Player, attack.TargetCard));
+				ability.OnAfterAttackFight?.Invoke(Context(attacker, attacker.Player, attack.TargetCard, attack.TargetLane));
 		}
 
 		CleanupDead();
+
+		var movedMulti = new HashSet<Card>();
 
 		// Перемещаем после уборки погибших: только тогда видно, кто выжил.
 		foreach (Attack attack in _attacks)
 		{
 			Card attacker = attack.Attacker;
-			if (attacker.IsDead || _attacks.Count(a => a.Attacker == attacker) > 1)
-				continue; // Нападавший на несколько целей остаётся на месте.
+			if (attacker.IsDead)
+				continue;
 
-			// Из здания выходят, добив существо (без защитника) или «нападением» на линию —
-			// свою или соседнюю. Если выход заблокировали и защитник выжил, существо остаётся внутри.
+			if (_attacks.Count(a => a.Attacker == attacker) > 1)
+			{
+				if (movedMulti.Add(attacker))
+					MoveAfterMultiAttack(attacker);
+				continue;
+			}
+
 			if (attacker.InBuilding != null)
 			{
-				bool killed = !attack.IsDefended && attack.TargetCard is { IsCreature: true, IsDead: true };
-				bool leaves = attack.TargetCard == null && attack.EnterTarget == null && ShouldMoveToTarget(attack);
-				if (killed || leaves)
-				{
-					attacker.SetInBuilding(null);
-					PlaceOnLane(attacker, attack.TargetLane);
-					UpdateBuildingOwners();
-				}
-				continue;
+				attacker.SetInBuilding(null);
+				UpdateBuildingOwners();
 			}
 
 			if (ShouldMoveToTarget(attack))
@@ -131,6 +152,7 @@ public partial class TestBattle
 			}
 		}
 
+		PlayCombat(fights);
 		_attacks.Clear();
 	}
 
@@ -157,7 +179,32 @@ public partial class TestBattle
 
 		return [.. victims, target];
 	}
+	/// <summary>
+	/// Перемещение после нападения на несколько целей:
+	///   • добил хотя бы одну (или цель отступила) — встаёт на линию самой дальней из таких целей;
+	///   • никого не добил — подходит к самой дальней цели, как при скорости и полёте (ApproachTarget).
+	/// Внутри здания остаётся, если никого не добил; добив, выходит на линию добитой цели.
+	/// </summary>
+	private void MoveAfterMultiAttack(Card attacker)
+	{
+		List<Attack> attacks = _attacks.Where(a => a.Attacker == attacker).ToList();
+		int origin = attacks[0].OriginLane.Row;
+		int Distance(Attack a) => Math.Abs(a.TargetLane.Row - origin);
 
+		Attack farthestKill = attacks.Where(ShouldMoveToTarget).OrderByDescending(Distance).FirstOrDefault();
+		if (attacker.InBuilding != null)
+		{
+			attacker.SetInBuilding(null);
+			UpdateBuildingOwners();
+		}
+		if (farthestKill != null)
+		{
+			PlaceOnLane(attacker, farthestKill.TargetLane);
+			return;
+		}
+
+		ApproachTarget(attacks.OrderByDescending(Distance).First());
+	}
 	/// <summary>
 	/// Распределить урон amount от source по victims по порядку: каждому столько, сколько нужно, чтобы его убить,
 	/// остаток — следующему. Последний получает всё, что осталось.
@@ -280,6 +327,9 @@ public partial class TestBattle
 					hit.Cancelled = true;
 			}
 		}
+
+		public IEnumerable<(Card Source, Card Victim)> DamagingPairs() =>
+			_hits.Where(h => !h.Cancelled).Select(h => (h.From, h.To)).Distinct();
 
 		/// <summary>Итог по каждой карте: сколько урона и кто ударил последним (он и убийца).</summary>
 		public IEnumerable<(Card Card, int Amount, Card Source)> Totals() =>

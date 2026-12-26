@@ -30,12 +30,18 @@ public partial class TestBattle
 		_arrowLayer.SetAnchorsPreset(LayoutPreset.FullRect);
 	}
 
+	/// <summary>Скрытые действия не должны выдавать себя стрелками или подсветкой.</summary>
+	private static bool AttackVisibleToViewer(Attack attack) =>
+		attack.Attacker.VisibleToViewer && attack.TargetCard is not { VisibleToViewer: false }
+		&& attack.EnterTarget is not { VisibleToViewer: false };
+
 	/// <summary>Все стрелки по текущим нападениям. Координаты — в системе слоя стрелок.</summary>
 	private IReadOnlyList<Arrow> BuildArrows()
 	{
 		var arrows = new List<Arrow>();
 		foreach (Attack attack in _attacks)
 		{
+			if (!AttackVisibleToViewer(attack)) continue;
 			// Из стопки видна только верхняя карта: стрелку рисуем от неё.
 			Card from = attack.Attacker.StackLeader ?? attack.Attacker;
 			if (!IsInstanceValid(from) || !from.IsVisibleInTree())
@@ -60,6 +66,7 @@ public partial class TestBattle
 
 			foreach (Card defender in attack.Defenders.Where(IsInstanceValid))
 			{
+				if (!defender.VisibleToViewer) continue;
 				var cancelDefense = BattleCommand.Of("cancel_defense", defender.NetId);
 				Vector2 defenderPoint = CenterOf(defender);
 				arrows.Add(Shortened(start, defenderPoint, true, true, AttackerColor, cancelDefense));

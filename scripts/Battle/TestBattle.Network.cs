@@ -242,6 +242,10 @@ public partial class TestBattle
 				if (CardByNetId(I(0)) is { } source)
 					OnActivateRequested(source, c.Strings[0], fromDiscard: false);
 				break;
+			case "unequip":
+				if (CardByNetId(I(0)) is { } eq)
+					OnUnequipRequested(eq);
+				break;
 			case "activate_discard":
 			{
 				// Копия карты из сброса: живёт до конца оплаты способности.
@@ -343,6 +347,11 @@ public partial class TestBattle
 			Send(BattleCommand.WithStrings("activate_discard", [IndexOf(card.Player), card.SourceGraveyard?.NetId ?? -1],
 				card.Data.Id, abilityId));
 	}
+	private void UiUnequip(Card attachment)
+	{
+		if (!CanUnequip(attachment)) return;
+		Send(BattleCommand.Of("unequip", attachment.NetId));
+	}
 
 	private void UiLaneInput(Lane lane, InputEvent @event)
 	{
@@ -429,7 +438,7 @@ public partial class TestBattle
 	{
 		// Во время драфта рядом с выбором видно, что игрок уже набрал (_draft); после драфта — нет.
 		List<string> picked = await _draftView.Pick($"{player.Name}: {text}", ids, min, max, CardScene,
-			_draft?.GetValueOrDefault(player), _draft?.GetValueOrDefault(OpponentOf(player)));
+			_draft?.GetValueOrDefault(player), _draft?.GetValueOrDefault(OpponentOf(player)), down: BottomSeat(player));
 		Send(BattleCommand.WithStrings("pick", [], [.. picked]));
 	}
 
@@ -447,7 +456,7 @@ public partial class TestBattle
 		if (_pendingAnswers.TryDequeue(out PendingAnswer answer) && answer.Pick != null)
 		{
 			// Убрать окно просмотра до SetResult: следующий выбор (или окно для своего выбора) откроется сразу внутри него.
-			_draftView.StopWatching();
+			_draftView.StopWatching(ids.Count);
 			ShowHint("");
 			answer.Pick.SetResult(ids);
 		}
