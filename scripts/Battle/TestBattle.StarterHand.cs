@@ -20,6 +20,7 @@ public partial class TestBattle
 {
 	/// <summary>Отложенные карты игрока (замешиваются в колоду после второй пересдачи).</summary>
 	private readonly Dictionary<PlayerState, List<string>> _mulliganed = [];
+	private readonly Dictionary<PlayerState, HashSet<int>> _replacementSlots = [];
 
 	/// <summary>TCS на выбор текущего раунда: [0] — Игрок 1, [1] — Игрок 2.</summary>
 	private TaskCompletionSource<List<string>>[] _starterPickTcs = [null, null];
@@ -80,7 +81,8 @@ public partial class TestBattle
 		List<string> handIds = GetHandIds(player);
 		return await _draftView.Pick(
 			$"{player.Name}: пересдача {round + 1}/2",
-			handIds, 0, handIds.Count, CardScene, null, null);
+			handIds, 0, handIds.Count, CardScene, mulligan: true,
+			replacements: round == 1 ? _replacementSlots[player] : null);
 	}
 
 	// ── Онлайн: параллельно, каждый клиент открывает своё окно ──
@@ -104,7 +106,8 @@ public partial class TestBattle
 		List<string> handIds = GetHandIds(player);
 		List<string> picked = await _draftView.Pick(
 			$"{player.Name}: пересдача {round + 1}/2",
-			handIds, 0, handIds.Count, CardScene, null, null);
+			handIds, 0, handIds.Count, CardScene, mulligan: true,
+			replacements: round == 1 ? _replacementSlots[player] : null);
 		Send(BattleCommand.WithStrings("starter_pick", [IndexOf(player), round], [.. picked]));
 	}
 
@@ -130,21 +133,21 @@ public partial class TestBattle
 
 	private void ApplyMulliganFor(PlayerState player, List<string> picked)
 	{
-		var remaining = new List<string>(picked);
-		int removed = 0;
-		foreach (Card card in player.Hand.GetChildren().OfType<Card>().ToList())
+		// Slots distinguish identical cards. Draw in hand order on both peers.
+		var slots = new HashSet<int>();
+		_replacementSlots[player] = slots;
+		var hand = player.Hand.GetChildren().OfType<Card>().ToList();
+		foreach (string value in picked)
+			if (int.TryParse(value, out int index) && index >= 0 && index < hand.Count)
+				slots.Add(index);
+		foreach (int index in slots.OrderBy(i => i))
 		{
-			if (remaining.Contains(card.Data.Id))
-			{
-				remaining.Remove(card.Data.Id);
-				card.GetParent()?.RemoveChild(card);
-				card.QueueFree();
-				_mulliganed[player].Add(card.Data.Id);
-				removed++;
-			}
+			Card card = hand[index];
+			player.Hand.RemoveChild(card);
+			card.QueueFree();
+			_mulliganed[player].Add(card.Data.Id);
+			DrawCard(player, index);
 		}
-		for (int i = 0; i < removed; i++)
-			DrawCard(player);
 	}
 
 	private List<string> GetHandIds(PlayerState player) =>

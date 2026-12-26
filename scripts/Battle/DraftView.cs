@@ -57,6 +57,38 @@ public partial class DraftView : Control
 	private string[] _deckIds = [];
 
 	private readonly List<Card> _selected = [];
+	private readonly List<Card> _options = [];
+	private PackedScene _scene;
+	private bool _mulligan, _draftPick, _down;
+
+	private void DealOption(Card card, bool enter, string caption = null)
+	{
+		var column = Captioned(card, TextLimits.MaxCharsDraftCardName, caption);
+		_cards.AddChild(column);
+		_options.Add(card);
+		if (!enter) return;
+		double delay = _options.Count * 0.035;
+		card.EnterFromLeft(delay);
+		var text = column.GetChild<Label>(1);
+		text.Modulate = Colors.Transparent;
+		text.CreateTween().TweenProperty(text, "modulate", Colors.White, 0.15).SetDelay(delay + 0.2);
+	}
+
+	private void FlyPicks(IEnumerable<Card> picked, bool down, bool takeRest = false)
+	{
+		foreach (Card card in _options)
+		{
+			bool selected = picked.Contains(card);
+			if (!selected && !takeRest) continue;
+			Card copy = card.Snapshot(_scene, GetParent<Control>(), IsWatching);
+			Vector2 destination = copy.GlobalPosition;
+			if (_mulligan) destination.X = GetViewportRect().Size.X + copy.Size.X;
+			else destination.Y = selected == down ? GetViewportRect().Size.Y + copy.Size.Y : -copy.Size.Y;
+			var tween = copy.CreateTween().SetEase(Tween.EaseType.In).SetTrans(Tween.TransitionType.Quad);
+			tween.TweenProperty(copy, "global_position", destination, 0.32);
+			tween.TweenCallback(Callable.From(copy.QueueFree));
+		}
+	}
 	private int _minCount;
 	private int _count;
 	private TaskCompletionSource<List<string>> _result;
@@ -97,8 +129,14 @@ public partial class DraftView : Control
 	/// null — боковых панелей нет (окно открыто не для драфта, а, например, для изгнания из сброса).
 	/// </summary>
 	public Task<List<string>> Pick(string title, IEnumerable<string> cardIds, int minCount, int maxCount, PackedScene cardScene,
-		DraftCollection collection = null, DraftCollection opponent = null)
+		DraftCollection collection = null, DraftCollection opponent = null,
+		bool down = true, bool mulligan = false, IReadOnlySet<int> replacements = null)
 	{
+		_scene = cardScene;
+		_options.Clear();
+		_mulligan = mulligan;
+		_down = down;
+		_draftPick = collection != null;
 		_title.Text = title;
 		_minCount = minCount;
 		_count = maxCount;
@@ -114,7 +152,7 @@ public partial class DraftView : Control
 			card.Setup(id);
 			card.Clicked += ToggleSelection;
 			card.RightClicked += c => EmitSignal(SignalName.CardDetailsRequested, c);
-			_cards.AddChild(Captioned(card, TextLimits.MaxCharsDraftCardName));
+			DealOption(card, _draftPick || replacements?.Contains(_options.Count) == true);
 		}
 
 		ShowCollection(collection, opponent, cardScene);
@@ -142,6 +180,9 @@ public partial class DraftView : Control
 		_hint.Text = hint;
 		_selected.Clear();
 		_result = null;
+		_scene = cardScene;
+		_options.Clear();
+		_mulligan = false;
 		IsWatching = true;
 		_confirmButton.Hide();
 
@@ -150,7 +191,7 @@ public partial class DraftView : Control
 		{
 			// Id карты не передаём вовсе: какую-то «пустую» карту рисуем просто рубашкой.
 			var card = cardScene.Instantiate<Card>();
-			_cards.AddChild(Captioned(card, TextLimits.MaxCharsDraftCardName, "?"));
+			DealOption(card, true, "?");
 			card.SetFaceDown(true);
 		}
 
@@ -159,11 +200,12 @@ public partial class DraftView : Control
 	}
 
 	/// <summary>Соперник выбрал — убрать окно просмотра. Если окно открыто для своего выбора, не трогаем.</summary>
-	public void StopWatching()
+	public void StopWatching(int taken = 0)
 	{
 		if (!IsWatching)
 			return;
 
+		if (taken > 0) FlyPicks(_options.Take(taken), false, taken == 2);
 		IsWatching = false;
 		Hide();
 	}
@@ -286,7 +328,8 @@ public partial class DraftView : Control
 
 	private void OnConfirmPressed()
 	{
-		List<string> ids = _selected.Select(c => c.Data.Id).ToList();
+		if (_mulligan || _draftPick) FlyPicks(_selected, _down, _draftPick && _count == 2);
+		List<string> ids = _selected.Select(c => _mulligan ? _options.IndexOf(c).ToString() : c.Data.Id).ToList();
 		Hide();
 		TaskHelpers.CompleteInline(_result, ids);
 	}

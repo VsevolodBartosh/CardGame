@@ -23,7 +23,7 @@ public partial class LaneCards : Container
 {
 	/// <summary>
 	/// Размер карты на линии: по высоте — вся высота линии, ширина — в тех же пропорциях,
-	/// что у обычной карты (70 × 84). Высоту линии задаёт сцена (test_battle.tscn), поэтому
+	/// что у обычной карты (70 × 98). Высоту линии задаёт сцена (test_battle.tscn), поэтому
 	/// стоит поменять высоту линии в редакторе — карты подстроятся сами.
 	/// </summary>
 	public Vector2 CardSize
@@ -74,11 +74,10 @@ public partial class LaneCards : Container
 		foreach (Card card in GetChildren().OfType<Card>())
 			card.SetBaseSize(cardSize);
 
-		// Спрятанные карты стопки места не занимают.
-		var cards = GetChildren().OfType<Card>().Where(c => c.Visible).ToList();
-		// Обычно номера идут подряд (1..число карт), но на всякий случай берём и самый большой номер.
-		int maxSlot = cards.Count == 0 ? 0 : cards.Max(c => c.LaneSlot);
-		int slotCount = Mathf.Max(maxSlot, cards.Count) + 1; // +1 — клетка 0 с невидимой картой.
+		// Локальная нумерация не меняет игровые слоты и порядок карт у другого игрока.
+		var cards = GetChildren().OfType<Card>().Where(c => c.Visible && c.VisibleToViewer)
+			.OrderBy(c => c.LaneSlot).ToList();
+		int slotCount = cards.Count + 1;
 
 		// Если клеток больше, чем влезает в линию, сужаем их (карты немного наедут друг на друга),
 		// чтобы линия не вылезала за свои границы.
@@ -91,8 +90,8 @@ public partial class LaneCards : Container
 		float start = Padding + (available - slotCount * pitch) / 2;
 
 		Place(ZeroCard, 0, start, pitch);
-		foreach (Card card in cards)
-			Place(card, card.LaneSlot, start, pitch);
+		for (int i = 0; i < cards.Count; i++)
+			Place(cards[i], i + 1, start, pitch);
 	}
 
 	/// <summary>Поставить элемент по центру его клетки.</summary>
@@ -102,6 +101,7 @@ public partial class LaneCards : Container
 		float x = start + slot * pitch + (pitch - size.X) / 2;
 		float y = (Size.Y - size.Y) / 2;
 		FitChildInRect(child, new Rect2(new Vector2(x, y), size));
+		if (child is Card card) card.LayoutMotion(false);
 	}
 
 	// Ширину линии задаёт сцена; контейнер просит только высоту карты.

@@ -24,11 +24,6 @@ public partial class CardDetails : Control
 	private VBoxContainer _activations;
 	private TextureRect _image;
 	private ColorRect _manaMark;
-	private Control _stats;
-	private Label _attack;
-	private Label _defense;
-	private Label _health;
-	private Label _block;
 	private Label _name;
 	private Label _types;
 	private RichTextLabel _manaCost;
@@ -49,11 +44,7 @@ public partial class CardDetails : Control
 
 		_image = GetNode<TextureRect>($"{left}/Image");
 		_manaMark = GetNode<ColorRect>($"{left}/Image/ManaMark");
-		_stats = GetNode<Control>($"{left}/Stats");
-		_attack = GetNode<Label>($"{left}/Stats/Attack");
-		_defense = GetNode<Label>($"{left}/Stats/Defense");
-		_health = GetNode<Label>($"{left}/Stats/Health");
-		_block = GetNode<Label>($"{left}/Stats/Block");
+		_image.Draw += () => CardOverlay.Draw(_image, _card);
 		_name = GetNode<Label>($"{right}/NameBox/Name");
 		_types = GetNode<Label>($"{right}/TypeRow/TypesBox/Types");
 		_manaCost = GetNode<RichTextLabel>($"{right}/TypeRow/ManaBox/ManaCost");
@@ -85,13 +76,7 @@ public partial class CardDetails : Control
 		if (data.PaymentManaType is { } manaType)
 			_manaMark.Color = manaType.ToColor();
 
-		_stats.Visible = card.IsCreature || card.IsBuilding;
-		_attack.Visible = !card.IsBuilding;
-		_defense.Visible = !card.IsBuilding;
-		_attack.Text = card.Attack.ToString();
-		_defense.Text = card.Defense.ToString();
-		_health.Text = card.CurrentHealth.ToString();
-		_block.Text = card.IsBuilding ? card.DoorLeft.ToString() : card.Block.ToString();
+		_image.QueueRedraw();
 
 		_links.Clear();
 		CloseTermPopup();

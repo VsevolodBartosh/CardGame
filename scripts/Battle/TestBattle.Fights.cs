@@ -35,20 +35,28 @@ public partial class TestBattle
 			if (!_attacks.Any(a => a.Attacker == attack.Attacker))
 				ReturnToSlotBeforeAttack(attack.Attacker);
 		}
+		// Защитник мог получить невидимость уже после объявления блока.
+		foreach (Card defender in _attacks.SelectMany(a => a.Defenders))
+			defender.ClearInvisibility();
+		CaptureCombat();
+		// Сначала все цели отходят по одному разу, затем проверяем дальность с новых позиций.
+		var undefended = _attacks.Where(a => !a.IsDefended && a.TargetCard is { IsCreature: true }).ToList();
 		var retreated = new HashSet<Card>();
-		foreach (Attack attack in _attacks.Where(a => !a.IsDefended && a.TargetCard is { IsCreature: true }))
+		foreach (Card target in undefended.Select(a => a.TargetCard).Distinct())
 		{
-			Card target = attack.TargetCard;
-			
-			// Полёт и скорость аннулируют отступление: если цель без защитника атакует хоть один такой нападающий, она не отходит.
-			if (_attacks.Any(a => a.TargetCard == target && !a.IsDefended && AttackRange(a.Attacker) > 1))
-				continue;
-				
-			if (retreated.Contains(target) || (target.HasRetreat && TryRetreat(target)))
-			{
+			if (target.HasRetreat && TryRetreat(target))
 				retreated.Add(target);
-				attack.TargetRetreated = true;
-			}
+		}
+
+		foreach (Attack attack in undefended)
+		{
+			if (!retreated.Contains(attack.TargetCard)) continue;
+			Lane destination = LaneOf(attack.TargetCard);
+			int distance = Math.Abs(LaneOf(attack.Attacker).Row - destination.Row);
+			if (distance <= AttackRange(attack.Attacker))
+				attack.TargetLane = destination;
+			else
+				attack.TargetRetreated = true; // Нападающий доходит только до прежней линии цели.
 		}
 
 		var plan = new FightPlan();
@@ -90,21 +98,19 @@ public partial class TestBattle
 		foreach ((Card card, int amount, Card source) in plan.Totals())
 			ApplyDamage(card, amount, source);
 
-		// После схватки: Фари оглушает тех, с кем билась; Чумной монах отравляет всех.
-		foreach ((Attack attack, List<Card> victims) in fights)
+		// Суммарный урон сохраняет только последнего нападающего. Для эффектов важен каждый источник.
+		foreach (var (source, victim) in plan.DamagingPairs())
+			foreach (AbilityData ability in source.Abilities)
+				ability.OnDamageDealt?.Invoke(Context(source, source.Player, victim, LaneOf(victim)));
+
+		foreach (var (attack, _) in fights)
 		{
 			Card attacker = attack.Attacker;
 			if (attack.TargetCard is not { IsCreature: true })
 				continue;
 
-			if (attacker.HasAny(a => a.StunsWhenAttacking))
-			{
-				foreach (Card victim in victims.Where(v => v.IsCreature && !v.IsDead))
-					Stun(victim, 1);
-			}
-
 			foreach (AbilityData ability in attacker.Abilities)
-				ability.OnAfterAttackFight?.Invoke(Context(attacker, attacker.Player, attack.TargetCard));
+				ability.OnAfterAttackFight?.Invoke(Context(attacker, attacker.Player, attack.TargetCard, attack.TargetLane));
 		}
 
 		CleanupDead();
@@ -125,15 +131,10 @@ public partial class TestBattle
 				continue;
 			}
 
-			// Существо, напавшее из здания, автоматически из него выходит:
-			// если нападение должно привести на линию цели (добило существо, атаковало линию) — идёт туда;
-			// иначе (не добило, защитник выжил) остаётся на линии здания — соседней с целью.
 			if (attacker.InBuilding != null)
 			{
 				attacker.SetInBuilding(null);
-				PlaceOnLane(attacker, ShouldMoveToTarget(attack) ? attack.TargetLane : attack.OriginLane);
 				UpdateBuildingOwners();
-				continue;
 			}
 
 			if (ShouldMoveToTarget(attack))
@@ -151,6 +152,7 @@ public partial class TestBattle
 			}
 		}
 
+		PlayCombat(fights);
 		_attacks.Clear();
 	}
 
@@ -192,26 +194,14 @@ public partial class TestBattle
 		Attack farthestKill = attacks.Where(ShouldMoveToTarget).OrderByDescending(Distance).FirstOrDefault();
 		if (attacker.InBuilding != null)
 		{
-			// Напало из здания — выходит. Добило кого-то — уже ушло на линию добитой цели выше.
-			// Никого не добило — остаётся на линии здания, соседней с целями.
 			attacker.SetInBuilding(null);
-			PlaceOnLane(attacker, attacks[0].OriginLane);
 			UpdateBuildingOwners();
-			return;
 		}
 		if (farthestKill != null)
 		{
-			bool wasInBuilding = attacker.InBuilding != null;
-			if (wasInBuilding)
-				attacker.SetInBuilding(null);
 			PlaceOnLane(attacker, farthestKill.TargetLane);
-			if (wasInBuilding)
-				UpdateBuildingOwners();
 			return;
 		}
-
-		if (attacker.InBuilding != null)
-			return;
 
 		ApproachTarget(attacks.OrderByDescending(Distance).First());
 	}
@@ -337,6 +327,9 @@ public partial class TestBattle
 					hit.Cancelled = true;
 			}
 		}
+
+		public IEnumerable<(Card Source, Card Victim)> DamagingPairs() =>
+			_hits.Where(h => !h.Cancelled).Select(h => (h.From, h.To)).Distinct();
 
 		/// <summary>Итог по каждой карте: сколько урона и кто ударил последним (он и убийца).</summary>
 		public IEnumerable<(Card Card, int Amount, Card Source)> Totals() =>

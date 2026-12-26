@@ -137,6 +137,30 @@ public partial class TestBattle
 	{
 		player.ControlsAllDiscards = true;
 		_discardTapsUsed[player] = [];
+
+		// Труд: по числу существ на кладбищах (игрок контролирует оба).
+		int labor = Players.Select(FindGraveyard).Where(g => g != null).Sum(g => g.StoredCards.Count);
+		if (labor > 0)
+		{
+			_bonusLabor[player] = _bonusLabor.GetValueOrDefault(player) + labor;
+			ShowHint($"«Хозяин кладбища»: получено труда: {labor}.");
+		}
+	}
+
+	/// <summary>
+	/// Труд «Хозяина кладбища»: сколько ещё труда у игрока. Сам идёт на оплату трудом (способности, карты),
+	/// как только она начинается. Сгорает в конце фазы трофеев.
+	/// </summary>
+	private readonly Dictionary<PlayerState, int> _bonusLabor = new();
+
+	private void ApplyBonusLabor(PendingPayment pending)
+	{
+		if (pending.LaborRemaining <= 0 || !_bonusLabor.TryGetValue(pending.Player, out int pool) || pool <= 0)
+			return;
+
+		int used = Math.Min(pool, pending.LaborRemaining);
+		pending.Card.AddLabor(used);
+		_bonusLabor[pending.Player] = pool - used;
 	}
 
 	private bool DiscardTapUsed(PlayerState player, Card card) =>
@@ -227,8 +251,14 @@ public partial class TestBattle
 		if (ability.ActivationTarget == ActivationTarget.CreatureInThisBuilding && !Occupants(card).Any())
 			return false;
 
+		// Сброс карт из руки (Месса): в руке должно хватать карт.
+		if (ability.ActivationDiscardCost > 0 && HandCardCount(player) < ability.ActivationDiscardCost)
+			return false;
+
 		return ability.ActivationCondition?.Invoke(Context(card, player, null)) ?? true;
 	}
+
+	private static int HandCardCount(PlayerState player) => player.Hand.GetChildren().OfType<Card>().Count();
 
 	/// <summary>
 	/// Активировать способность (у обоих игроков, по команде).
@@ -291,12 +321,13 @@ public partial class TestBattle
 		ManaCost[] cost = [.. ability.ActivationCost, .. extraCost ?? []];
 
 		int count = sources.Count;
-		while (count > 1 && !ManaPayment.CanPay(ManaPayment.ToUnits(Repeat(cost, count)), player.Mana))
+		while (count > 1 && (!ManaPayment.CanPay(ManaPayment.ToUnits(Repeat(cost, count)), player.Mana)
+			|| HandCardCount(player) < ability.ActivationDiscardCost * count))
 			count--;
 
 		List<Card> active = sources.Take(count).ToList();
 		StartPayment(active[0], player, Repeat(cost, count), ability.ActivationLaborCost * count,
-			fromHand: false, tempSource: temp,
+			fromHand: false, tempSource: temp, discard: ability.ActivationDiscardCost * count,
 			onComplete: () =>
 			{
 				foreach (Card source in active)
@@ -321,8 +352,11 @@ public partial class TestBattle
 					}
 
 					// Redirect на Ангела хранителя.
-					effectiveTarget = ResolveTargetRedirect(effectiveTarget);
+					effectiveTarget = ResolveTargetRedirect(effectiveTarget, player);
 
+					(source.HostCard ?? source.StackLeader ?? source).Shake();
+					if (effectiveTarget is { IsCreature: true } && effectiveTarget != source)
+						(effectiveTarget.StackLeader ?? effectiveTarget).Shake();
 					ability.OnActivated(Context(source, player, effectiveTarget, lane));
 				}
 			});
@@ -348,10 +382,13 @@ public partial class TestBattle
 	{
 		Targeting t = _targeting;
 		// Redirect to avatar BEFORE validation.
-		creature = ResolveTargetRedirect(creature);
+		creature = ResolveTargetRedirect(creature, t.Player);
 		if (creature != null)
 			lane = LaneOf(creature);
 			
+		if (creature is { IsCreature: true } && t.Ability.ActivationTarget != ActivationTarget.ShotTarget
+			&& !CanBeTargetedBy(creature, t.Player))
+			Shield(creature);
 		if (lane == null || !IsValidTarget(t, lane, creature))
 			return;
 

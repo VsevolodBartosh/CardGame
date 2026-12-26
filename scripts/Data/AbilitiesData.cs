@@ -22,8 +22,8 @@ public static class AbilitiesData
 		{
 			Id = RetreatId,
 			Name = "Отступление",
-			Description = "Когда на существо нападают, в начале схватки оно вместо боя отходит на 1 линию назад. "
-				+ "Не срабатывает, если существо защищало другое, а также если нападающий обладает полётом или скоростью.",
+			Description = "В начале схватки без защитника отходит на одну линию назад. "
+				+ "Если нападающий всё ещё достаёт до цели, схватка происходит.",
 			// Логика в TestBattle.ResolveFights: срабатывает в бою, а не при розыгрыше.
 			Retreat = true,
 		},
@@ -57,10 +57,9 @@ public static class AbilitiesData
 		{
 			Id = "ability_manuscripts",
 			Name = "Манускрипты",
-			Description = "2 труда: поверните эту карту и получите 1 веру.",
+			Description = "2 труда: получите 1 веру.",
 			ActivationLaborCost = 2,
-			ActivationTapsSelf = true,
-			OnActivated = ctx => ctx.Player.AddMana(ManaType.Faith, 1),
+			OnActivated = ctx => ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Faith, 1),
 		},
 		// ───────── Свойства из одного слова (общие для разных карт) ─────────
 		new AbilityData
@@ -92,10 +91,16 @@ public static class AbilitiesData
 		{
 			Id = "ability_vizier_mass",
 			Name = "Месса",
-			Description = "Поворот: уничтожьте карту оплаты из вашего сброса и получите 2 веры.",
-			ActivationTapsSelf = true,
-			ActivationCondition = ctx => ctx.Player.Discard.Any(id => CardsData.Get(id).IsPayment),
-			OnActivated = ctx => ctx.Battle.VizierDestroyPaymentForFaith(ctx.Player),
+			Description = "Сбросьте карту из руки: получите 2 веры.",
+			ActivationDiscardCost = 1,
+			OnActivated = ctx => ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Faith, 2),
+		},
+		new AbilityData
+		{
+			Id = "ability_vizier_guards",
+			Name = "Стражи",
+			Description = "Если этот герой выбран стартовым, создайте 2 ассасинов на своей первой линии.",
+			OnStartingHero = ctx => ctx.Battle.CreateStartingCreatures("assassin", 2, ctx.Source),
 		},
 		new AbilityData
 		{
@@ -124,7 +129,7 @@ public static class AbilitiesData
 			Name = "Тёмный дар",
 			Description = "Поворот: получите 2 маны тьмы.",
 			ActivationTapsSelf = true,
-			OnActivated = ctx => ctx.Player.AddMana(ManaType.Darkness, 2),
+			OnActivated = ctx => ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Darkness, 2),
 		},
 		new AbilityData
 		{
@@ -226,7 +231,9 @@ public static class AbilitiesData
 			Description = "поворот: до конца хода вы контролируете сброс (и кладбище) противника и можете "
 				+ "активировать свойства существ из любого сброса или кладбища, если это возможно. "
 				+ "Способности, создающие существ, так активировать нельзя. Способность с поворотом "
-				+ "можно использовать из сбросов только один раз для каждой карты за ход.",
+				+ "можно использовать из сбросов только один раз для каждой карты за ход. "
+				+ "Получите X труда, где X — число существ на кладбищах. Этот труд автоматически идёт "
+				+ "на оплату способностей и карт; неиспользованный сгорает в конце фазы трофеев.",
 			ActivationTapsSelf = true,
 			OnActivated = ctx => ctx.Battle.TakeControlOfDiscards(ctx.Player),
 		},
@@ -266,7 +273,7 @@ public static class AbilitiesData
 			Id = "ability_huntress_meat",
 			Name = "Разделка",
 			Description = "Когда это существо убивает другое существо, вы получаете 1 еду.",
-			OnKill = ctx => ctx.Player.AddMana(ManaType.Food, 1),
+			OnKill = ctx => ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Food, 1),
 		},
 		new AbilityData
 		{
@@ -287,15 +294,21 @@ public static class AbilitiesData
 		{
 			Id = "ability_fari_stun",
 			Name = "Пыльца",
-			Description = "Когда это существо нападает на другое существо, после схватки оглушите того, с кем оно билось, "
+			Description = "Когда Фари наносит урон существу в атаке или защите, оглушите это существо, "
 				+ "заставьте оппонента сбросить случайную карту и возьмите карту.",
 			GlossaryTerms = [Glossary.Stun],
-			StunsWhenAttacking = true,
-			OnAfterAttackFight = async ctx =>
+			OnDamageDealt = async ctx =>
 			{
+				if (!ctx.Target.IsCreature) return;
+				if (!ctx.Target.IsDead) ctx.Battle.Stun(ctx.Target, 1);
 				ctx.Battle.DiscardRandomFromHand(ctx.Battle.OpponentOf(ctx.Player));
-				await ctx.Battle.DrawCardsAsync(ctx.Player, 1);
-				ctx.Battle.AfterAsyncEffect();
+				var draw = ctx.Battle.DrawCardsAsync(ctx.Player, 1);
+				// При обычном доборе уборку погибших выполнит сама схватка.
+				if (!draw.IsCompletedSuccessfully)
+				{
+					await draw;
+					ctx.Battle.AfterAsyncEffect();
+				}
 			},
 		},
 		new AbilityData
@@ -314,7 +327,7 @@ public static class AbilitiesData
 			Id = "ability_lamplighter",
 			Name = "Фонарь",
 			Description = "Каждый раз, когда это существо попадает на линию, где ещё не было (и при розыгрыше), получите 1 свет.",
-			OnEnterNewLane = ctx => ctx.Source.Player.AddMana(ManaType.Light, 1),
+			OnEnterNewLane = ctx => ctx.Battle.GainMana(ctx.Source, ctx.Source.Player, ManaType.Light, 1),
 		},
 
 		// ───────── Заклинания ─────────
@@ -350,7 +363,7 @@ public static class AbilitiesData
 			Id = "ability_guardian_angel",
 			Name = "Ангел хранитель",
 			Description = "Создаёт Аватара ангела хранителя на той же линии. "
-				+ "Перенаправляет все заклинания, чары, атаки и направленные эффекты "
+				+ "Перенаправляет заклинания, чары, атаки и направленные эффекты противника "
 				+ "с прикреплённого существа на аватара. "
 				+ "После смерти аватара эти чары замешиваются в колоду.",
 			OnPlayed = ctx => ctx.Battle.SpawnGuardianAngel(ctx.Source, ctx.Target),
@@ -374,7 +387,7 @@ public static class AbilitiesData
 			GlossaryTerms = [Glossary.Stun],
 			OnPlayed = ctx =>
 			{
-				ctx.Player.AddMana(ManaType.Light, 1);
+				ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Light, 1);
 				ctx.Battle.Stun(ctx.Target, 1);
 			},
 			OnHostUntapped = async ctx =>
@@ -434,11 +447,9 @@ public static class AbilitiesData
 		{
 			Id = "ability_insomnia",
 			Name = "Бессоница",
-			Description = "Прикреплённое существо получает «Бдительность». "
-				+ "В конце каждой фазы разверните это существо, если оно повёрнуто. "
+			Description = "В конце каждой фазы разверните это существо, если оно повёрнуто. "
 				+ "Каждый раз, когда это свойство разворачивает существо, нанесите ему 1 урона и увеличьте урон на 1. "
 				+ "В начале фазы снабжения урон сбрасывается обратно до 1.",
-			Vigilance = true,
 			UntapsAtPhaseEnd = true,
 		},
 
@@ -463,7 +474,7 @@ public static class AbilitiesData
 			Name = "Плодородие",
 			Description = "поворот: получите 1 траву.",
 			ActivationTapsSelf = true,
-			OnActivated = ctx => ctx.Player.AddMana(ManaType.Grass, 1),
+			OnActivated = ctx => ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Grass, 1),
 		},
 		new AbilityData
 		{
@@ -503,7 +514,7 @@ public static class AbilitiesData
 		{
 			Id = "ability_cursed_hunter_transform",
 			Name = "Проклятие",
-			Description = "В начале следующей фазы того же типа, в которую карта разыграна, "
+			Description = "В начале следующей такой же фазы любого игрока "
 				+ "превращается в «Проклятие белого вожака». Обратно — так же, в начале следующей такой же фазы.",
 			TransformToId = "white_wolf_curse",
 		},
@@ -511,7 +522,7 @@ public static class AbilitiesData
 		{
 			Id = "ability_wolf_curse_transform",
 			Name = "Обратное проклятие",
-			Description = "В начале следующей фазы того же типа, в которую случилась трансформация, "
+			Description = "В начале следующей такой же фазы любого игрока "
 				+ "превращается обратно в «Проклятого охотника».",
 			TransformToId = "cursed_hunter",
 		},
@@ -519,7 +530,7 @@ public static class AbilitiesData
 		{
 			Id = "ability_wolf_rampage",
 			Name = "Бешенство",
-			Description = "Во время вашей фазы атаки атакует случайное ближайшее существо "
+			Description = "В начале фазы атаки любого игрока атакует ближайшее существо в пределах дальности. При равной дистанции выбирает случайно "
 				+ "(если может, независимо от того, кому оно принадлежит).",
 			AutoAttacksNearestCreature = true,
 		},
@@ -564,7 +575,7 @@ public static class AbilitiesData
 		{
 			Id = "golden_fish_wish",
 			Name = "Желание",
-			Description = "За поворот выберите одно: Возмите 4 карты, возмите 2 карты выбранного типа, получите 10 золота. Затем затасуйте эту карту в колоду",
+			Description = "Поверните карту и выберите одно: возьмите 4 карты, возьмите 2 карты выбранного типа или получите 10 золота. Затем замешайте эту карту в колоду.",
 			ActivationTapsSelf = true,
 			OnActivated = ctx => ctx.Battle.WishGoldenFish(ctx.Source, ctx.Player),
 		},
@@ -602,7 +613,7 @@ public static class AbilitiesData
 			Id = "ability_invisibility_enchantment",
 			Name = "Невидимость",
 			Description = "Прикреплённое существо не отображается у оппонента. "
-				+ "Снимается после атаки или через 5 ходов.",
+				+ "Снимается при атаке, блокировании или через 5 ходов.",
 			OnPlayed = ctx => ctx.Target.SetInvisible(5),
 		},
 		new AbilityData
@@ -610,7 +621,7 @@ public static class AbilitiesData
 			Id = "ability_invisibility",
 			Name = "Невидимость",
 			Description = "Это существо не отображается у оппонента. "
-				+ "Снимается после атаки или через 5 ходов.",
+				+ "Снимается при атаке, блокировании или через 5 ходов.",
 			// Срабатывает при выходе на поле: Source — сама карта, Target для существ null.
 			OnPlayed = ctx => ctx.Source.SetInvisible(5),
 		},
@@ -691,7 +702,7 @@ public static class AbilitiesData
 		{
 			Id = "ability_hunger",
 			Name = Glossary.Hunger,
-			Description = "Чтобы закончить фазу трофеев: 1 здоровье этой карты, 1 еда или изгнать 1 существо из любого сброса. "
+			Description = "Чтобы закончить фазу трофеев: 1 здоровье этой карты, 1 еда или изгнать 1 существо из своего сброса. "
 				+ "Не срабатывает, если в этом ходу умерло существо.",
 			GlossaryTerms = [Glossary.Hunger],
 			Hunger = true,
@@ -723,9 +734,9 @@ public static class AbilitiesData
 		{
 			Id = "ability_plague_monk",
 			Name = "Мор",
-			Description = "Когда эта карта нападает на существо, после схватки все существа обоих игроков получают отравление.",
+			Description = "После схватки при нападении на существо отравляет всех существ обоих игроков на атакованной линии.",
 			GlossaryTerms = [Glossary.Poison],
-			OnAfterAttackFight = ctx => ctx.Battle.PoisonAllCreatures(),
+			OnAfterAttackFight = ctx => ctx.Battle.PoisonLane(ctx.TargetLane),
 		},
 		new AbilityData
 		{
@@ -738,7 +749,7 @@ public static class AbilitiesData
 			OnActivated = ctx =>
 			{
 				ctx.Battle.DiscardRandomFromHand(ctx.Battle.OpponentOf(ctx.Player));
-				ctx.Player.AddMana(ManaType.Gold, 1);
+				ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Gold, 1);
 			},
 		},
 		new AbilityData
@@ -778,28 +789,40 @@ public static class AbilitiesData
 			Name = "Проповедь",
 			Description = "При розыгрыше получите 1 веру за каждого человека под вашим контролем. "
 				+ "Каждый раз, когда вы разыгрываете человека, получите 1 веру.",
-			OnPlayed = ctx => ctx.Player.AddMana(ManaType.Faith, ctx.Battle.HumansControlledBy(ctx.Player)),
+			OnPlayed = ctx => ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Faith, ctx.Battle.HumansControlledBy(ctx.Player)),
 			OnOwnerPlayedCard = ctx =>
 			{
 				if (ctx.Target.Data.Has(CardTag.Human))
-					ctx.Player.AddMana(ManaType.Faith, 1);
+					ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Faith, 1);
 			},
 		},
 		new AbilityData
 		{
 			Id = "ability_enlightened",
 			Name = "Прозрение",
-			Description = "Когда эта карта потрудится 3 раза: поворот — получите 1 веру.",
+			Description = "Когда эта карта потрудится 2 раза: поворот — получите 1 веру.",
 			ActivationTapsSelf = true,
-			ActivationCondition = ctx => ctx.Source.LaborCount >= 3,
-			OnActivated = ctx => ctx.Player.AddMana(ManaType.Faith, 1),
+			ActivationCondition = ctx => ctx.Source.LaborCount >= 2,
+			OnActivated = ctx => ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Faith, 1),
+		},
+		new AbilityData
+		{
+			Id = "ability_otcrovenie",
+			Name = "Откровение",
+			Description = "за 2 веры: возьмите карту из колоды.",
+			ActivationCost = [new ManaCost(2, ManaType.Faith)],
+			OnActivated = async ctx =>
+			{
+				await ctx.Battle.DrawCardsAsync(ctx.Player, 1);
+				ctx.Battle.AfterAsyncEffect();
+			},
 		},
 		new AbilityData
 		{
 			Id = "ability_diligent",
 			Name = "Усердие",
-			Description = "Когда эта карта потрудится 3 раза, она начнёт давать 2 труда вместо 1.",
-			DoubleLaborAfter = 3,
+			Description = "Эта карта даёт 2 труда вместо 1.",
+			DoubleLaborAfter = 0,
 		},
 		new AbilityData
 		{
@@ -814,12 +837,12 @@ public static class AbilitiesData
 		{
 			Id = "ability_fanatics",
 			Name = "Рвение",
-			Description = "Если у вас 3 веры в накопителе: +2 к атаке и защите. Если 5 веры: ещё +2 к блоку.",
+			Description = "Если у вас 2 веры в накопителе: +2 к атаке и защите. Если 4 веры: ещё +2 к блоку.",
 			DynamicBonus = card =>
 			{
 				int faith = card.Player?.Mana.GetValueOrDefault(ManaType.Faith) ?? 0;
-				int attackAndDefense = faith >= 3 ? 2 : 0;
-				return new StatBonus(attackAndDefense, attackAndDefense, faith >= 5 ? 2 : 0);
+				int attackAndDefense = faith >= 2 ? 2 : 0;
+				return new StatBonus(attackAndDefense, attackAndDefense, faith >= 4 ? 2 : 0);
 			},
 		},
 		new AbilityData
@@ -844,7 +867,7 @@ public static class AbilitiesData
 			OnActivated = ctx =>
 			{
 				ctx.Battle.DealDamage(ctx.Target, 2, ctx.Source);
-				ctx.Battle.GainChosenElementalMana(ctx.Player);
+				ctx.Battle.GainChosenElementalMana(ctx.Source, ctx.Player);
 			},
 		},
 		new AbilityData
@@ -886,7 +909,7 @@ public static class AbilitiesData
 			OnOwnerPlayedCard = ctx =>
 			{
 				if (ctx.Target.Data.IsWaterCard)
-					ctx.Player.AddMana(ManaType.Water, 1);
+					ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Water, 1);
 			},
 		},
 		new AbilityData
@@ -904,7 +927,7 @@ public static class AbilitiesData
 		{
 			Id = "ability_snow_avalanche",
 			Name = "Снежная лавина",
-			Description = "Удалите из своего сброса все водяные карты. "
+			Description = "Удалите из своего сброса все водяные карты, включая оплаты воды. "
 				+ "Нанесите X повреждений всем существам на выбранной линии, где X — число удалённых карт.",
 			OnPlayed = ctx => ctx.Battle.ResolveSnowAvalanche(ctx.Player, ctx.TargetLane),
 		},
@@ -917,17 +940,17 @@ public static class AbilitiesData
 			GlossaryTerms = [Glossary.Flight],
 			Flight = true,
 			Cursed = true, 
-			OnPlayed = ctx => ctx.Target.SetTurnsToDeath(3),
+			OnEquipped = ctx => ctx.Target.SetTurnsToDeath(3),
 		},
 		new AbilityData
 		{
 			Id = "ability_akame_blade",
-			Name = "Бритва Акаме",
+			Name = "Бритва Оккаме",
 			Description = "Прикреплённое существо получает бонус к атаке, равный его защите, "
 				+ "и бонус к защите, равный его атаке (значения фиксируются в момент надевания). "
-				+ "Также теряет все свойства (как от «Размытия»).",
+				+ "Существо теряет все собственные свойства, даже если это герой.",
 			Cursed = true, 
-			OnPlayed = ctx => ctx.Battle.EquipAkameBlade(ctx.Target),
+			OnEquipped = ctx => ctx.Battle.EquipAkameBlade(ctx.Target),
 		},
 		// ───────── Здания ─────────
 		new AbilityData
@@ -1061,7 +1084,7 @@ public static class AbilitiesData
 			OnActivated = ctx =>
 			{
 				ctx.Battle.DealDamage(ctx.Source, 1);
-				ctx.Player.AddMana(ManaType.Grass, 1);
+				ctx.Battle.GainMana(ctx.Source, ctx.Player, ManaType.Grass, 1);
 			},
 		},
 		Shot("ability_shot_extinguished_fire", damage: 2, distance: 1),

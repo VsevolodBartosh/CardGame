@@ -88,6 +88,12 @@ public partial class TestBattle
 	private void TakeAttackSlot(Attack attack)
 	{
 		Card attacker = attack.Attacker;
+		// Скрытое перемещение не должно менять местами карты на глазах противника.
+		if (attacker.IsInvisible && attack.TargetCard == null)
+		{
+			attacker.SlotBeforeAttack = 0;
+			return;
+		}
 		attacker.SlotBeforeAttack = attacker.LaneSlot;
 
 		// Спрятанная карта стопки своего места не имеет: номер берёт верхняя карта.

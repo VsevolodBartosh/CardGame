@@ -140,6 +140,11 @@ public partial class TestBattle : Control
 		// Так в онлайне одно и то же действие выполняется у обоих игроков. Подробнее в TestBattle.Network.cs.
 		foreach (PlayerState player in Players)
 		{
+			player.Hand.SortChildren += () =>
+			{
+				foreach (Card card in player.Hand.GetChildren().OfType<Card>())
+					card.LayoutMotion(true);
+			};
 			player.DeckButton.Pressed += () => UiDeckPressed(player);
 			player.DeckButton.GuiInput += @event => OnDeckGuiInput(player, @event);
 			player.DiscardButton.Pressed += () => OnDiscardPressed(player);
@@ -232,7 +237,7 @@ public partial class TestBattle : Control
 	}
 
 	/// <summary>Берёт случайную карту из колоды игрока и кладёт её в руку.</summary>
-	private void DrawCard(PlayerState player)
+	private void DrawCard(PlayerState player, int replaceSlot = -1)
 	{
 		if (player.Deck.Count == 0)
 			return;
@@ -246,6 +251,10 @@ public partial class TestBattle : Control
 		player.PaymentStack += isPayment ? 1 : -1;
 		
 		Card created = CreateCard(cardId, player, player.Hand);
+		if (replaceSlot >= 0)
+			player.Hand.MoveChild(created, replaceSlot);
+		AnimateDraw(created, replaceSlot >= 0 ? new Vector2(-60, player.HandView.GetGlobalRect().GetCenter().Y)
+			: Point(player.DeckButton), replaceSlot >= 0 ? 0.1 : 0);
 		if (created.Data.AutoPlayInNextTrophyPhase)
 			created.AutoPlayTrophyPending = true;
 	}
@@ -500,6 +509,7 @@ public partial class TestBattle : Control
 		// Перетаскивание закончилось (картой куда-то попали или отпустили мимо).
 		if (what == NotificationDragEnd && _draggedCard != null)
 		{
+			DragFeedback(null, null, null);
 			if (IsInstanceValid(_draggedCard))
 				_draggedCard.Modulate = Colors.White;
 			_draggedCard = null;
@@ -565,6 +575,7 @@ public partial class TestBattle : Control
 	/// </summary>
 	private bool CanDrop(Card dragged, Lane lane, Card target)
 	{
+		if (_draggedCard != null && dragged == _draggedCard) DragFeedback(dragged, lane, target);
 		if (dragged == null || dragged == target)
 			return false;
 
@@ -645,7 +656,7 @@ public partial class TestBattle : Control
 		if (dragged.GetParent() == ActingPlayer.Hand)
 			StartPlay(dragged, lane, target);
 		else if (dragged.Data.Is(CardType.Equipment))
-			target.Attach(dragged);
+			Equip(dragged, target);
 		else if (_phase == BattlePhase.Attack)
 			StartAttack(dragged, lane, target);
 		else if (_phase == BattlePhase.Defense)
@@ -679,9 +690,9 @@ public partial class TestBattle : Control
 			target = null;
 
 		// Нападение на линию — это перемещение. Из здания так выходят: на свою линию (ту, где стоит здание)
-		// или на соседнюю. Выйти можно и из Бани, хотя нападать из неё нельзя.
+		// или в пределах дальности атаки. Выйти можно и из Бани, хотя нападать из неё нельзя.
 		if (target == null)
-			return attacker.InBuilding != null ? distance <= 1 : distance >= 1 && distance <= range;
+			return distance <= range && (distance > 0 || attacker.InBuilding != null);
 
 		// Из Бани нападать на существ и здания нельзя.
 		if (distance > range || attacker.InBuilding?.HasAny(a => a.NoAttackFromInside) == true)
@@ -776,7 +787,7 @@ public partial class TestBattle : Control
 				blindRedirected = true;
 			}
 		}
-		target = ResolveTargetRedirect(target);
+		target = ResolveTargetRedirect(target, attacker.Player);
 		bool firstAttack = !_attacks.Any(a => a.Attacker == attacker);
 		var attack = new Attack(attacker, target, lane, LaneOf(attacker))
 		{
@@ -794,8 +805,7 @@ public partial class TestBattle : Control
 		if (target == null)
 			return;
 		
-		if (target != null)
-			attacker.ClearInvisibility();
+		attacker.ClearInvisibility();
 		
 		if (attacker.HasVigilance && !attacker.IsTapped)
 		{
@@ -828,6 +838,7 @@ public partial class TestBattle : Control
 			if (attack == null)
 				break;
 			attack.Defenders.Add(member);
+			member.ClearInvisibility();
 		}
 	}
 
@@ -918,7 +929,7 @@ public partial class TestBattle : Control
 	/// Поставить карту на линию: при розыгрыше, перемещении, отступлении.
 	/// Если существо здесь ещё не было, срабатывают свойства «новая линия» (Фонарщик).
 	/// </summary>
-	private void PlaceOnLane(Card card, Lane lane)
+	private void PlaceOnLane(Card card, Lane lane, Card creator = null)
 	{
 		// Ушло на другую линию — значит, вышло из здания.
 		if (card.InBuilding != null && LaneOf(card) != lane)
@@ -928,9 +939,19 @@ public partial class TestBattle : Control
 		}
 
 		Lane oldLane = LaneOf(card);
+		if (oldLane != lane && _combat == null)
+		{
+			if (creator != null && creator.IsInsideTree() && creator.VisibleToViewer)
+				card.Depart((creator.StackLeader ?? creator).VisualCenter);
+			else if (oldLane != null)
+				card.Depart((card.StackLeader ?? card).VisualCenter);
+			else if (card.HandOrigin is { } origin)
+				card.Depart(origin);
+		}
+		card.HandOrigin = null;
 		if (card.GetParent() == null)
 			lane.Cards.AddChild(card);
-		else
+		else if (oldLane != lane)
 			card.Reparent(lane.Cards, keepGlobalTransform: false);
 
 		// Перешла на другую линию: встаёт на свой прежний номер, остальные сдвигаются вправо
@@ -938,11 +959,12 @@ public partial class TestBattle : Control
 		if (oldLane != lane)
 			InsertAtSlot(lane, card, oldLane != null ? card.LaneSlot : int.MaxValue);
 
-		if (!card.IsCreature || !card.VisitedLanes.Add(lane))
-			return;
-
-		foreach (AbilityData ability in card.Abilities)
-			ability.OnEnterNewLane?.Invoke(Context(card, card.Player, null, lane));
+		if (!card.IsCreature) return;
+		if (card.VisitedLanes.Add(lane))
+		{
+			foreach (AbilityData ability in card.Abilities)
+				ability.OnEnterNewLane?.Invoke(Context(card, card.Player, null, lane));
+		}
 		// Ангел хранитель: аватар и хост всегда на одной линии.
 		if (_avatarSyncInProgress.Add(card))
 		{
@@ -980,6 +1002,7 @@ public partial class TestBattle : Control
 		if (back == null)
 			return false;
 
+		RecordRetreat(creature, back);
 		PlaceOnLane(creature, back);
 		return true;
 	}
@@ -1037,6 +1060,7 @@ public partial class TestBattle : Control
 			Card graveyard = FindGraveyard(creature.OwnerPlayer ?? creature.Player);
 			if (graveyard != null && !creature.IsToken)
 			{
+				AnimateDeath(creature, graveyard);
 				graveyard.StoredCards.Add(creature.Data.DiscardAsId ?? creature.Data.Id);
 				creature.GetParent()?.RemoveChild(creature);
 				creature.QueueFree();
@@ -1091,7 +1115,7 @@ public partial class TestBattle : Control
 		else if (attack.TargetCard == null && attack.EnterTarget == null)
 		{
 			int d = Math.Abs(attackerLane.Row - attack.TargetLane.Row);
-			if (d > AttackRange(attacker) || d < 1) return false;
+			if (d > AttackRange(attacker) || (d == 0 && attacker.InBuilding == null)) return false;
 		}
 
 		return true;
@@ -1317,11 +1341,14 @@ public partial class TestBattle : Control
 	private void ResolvePlay(Card card, PlayerState player, Lane lane, Card target, int x, bool upgraded = false)
 	{
 		CardData data = card.Data;
+		card.SetArrivalHidden(false);
+		card.HandOrigin ??= card.VisualCenter;
 		card.PlayedPhase = _phaseCounter;
 		card.CostDiscount = 0;
 		// Редирект цели через Ангела хранителя (только если цель — существо).
 		if (target is { IsCreature: true })
-			target = ResolveTargetRedirect(target);
+			target = ResolveTargetRedirect(target, player);
+		AnimateCast(card, player, target, lane);
 		// «Каждый раз, когда вы разыгрываете карту» (Водный Элементаль). Сама карта себя не считает.
 		foreach (Card watcher in AllCreatures.Where(c => c.Player == player && c != card).ToList())
 		{
@@ -1349,7 +1376,7 @@ public partial class TestBattle : Control
 		if (data.Is(CardType.Enchantment))
 			target.Attach(card);
 		else if (data.Is(CardType.Equipment) && target is { IsCreature: true })
-			target.Attach(card);
+			Equip(card, target);
 		else if (data.Is(CardType.Advantage))
 			card.Reparent(player.Advantages, keepGlobalTransform: false);
 		else
@@ -1369,6 +1396,13 @@ public partial class TestBattle : Control
 			card.TransformPhaseType = _phase;
 		
 		RunOnPlayed(card, player, target, x, lane);
+	}
+
+	private void Equip(Card equipment, Card target)
+	{
+		target.Attach(equipment);
+		foreach (AbilityData ability in equipment.Abilities)
+			ability.OnEquipped?.Invoke(Context(equipment, equipment.Player, target, LaneOf(target)));
 	}
 
 	private void RunOnPlayed(Card card, PlayerState player, Card target, int x = 0, Lane targetLane = null)
@@ -1395,12 +1429,18 @@ public partial class TestBattle : Control
 		// Жетоны (Крысы) в сброс не попадают — просто исчезают.
 		if (card.IsToken)
 		{
+			if (card.IsCreature && LaneOf(card) != null) AnimateDeath(card, null);
 			card.GetParent()?.RemoveChild(card);
 			card.QueueFree();
 			return;
 		}
 
 		PlayerState owner = card.OwnerPlayer ?? card.Player;
+		if (LaneOf(card) != null)
+			AnimateDeath(card, owner.DiscardButton);
+		else if (card.Departure.HasValue || card.GetParent() == card.Player.Advantages
+			|| (card.GetParent() == card.Player.Hand && card.HandOrigin == null))
+			AnimateTransfer(card.Data.Id, owner, EffectOrigin(card), owner.DiscardButton, back: card.IsFaceDown);
 		owner.Discard.Add(card.Data.DiscardAsId ?? card.Data.Id);
 		card.GetParent()?.RemoveChild(card);
 		card.QueueFree();
@@ -1438,6 +1478,7 @@ public partial class TestBattle : Control
 		}
 
 		_pending = pending;
+		ApplyBonusLabor(pending); // Труд «Хозяина кладбища» тратится сам.
 		AutoPay(pending);
 
 		if (pending.IsDone)
@@ -1476,6 +1517,7 @@ public partial class TestBattle : Control
 		Rect2 opponentHand = OpponentOf(pending.Player).HandView.ExpandedRect;
 		_paymentPrompt.Position = opponentHand.Position;
 		_paymentPrompt.Size = opponentHand.Size;
+		pending.Card.HandOrigin = pending.Card.VisualCenter;
 		pending.Card.Reparent(_paymentSlot, keepGlobalTransform: false);
 
 		// Окно с кнопками — только тому, кто платит. У соперника карта просто ждёт (подсказка справа).
@@ -1635,6 +1677,7 @@ public partial class TestBattle : Control
 		payment.Refund();
 		if (payment.FromHand)
 		{
+			payment.Card.HandOrigin = null;
 			payment.Card.Reparent(payment.Player.Hand, keepGlobalTransform: false);
 			// «Легион (чары)» вернулся в руку — снова становится обычным Легионом.
 			if (payment.Card.Data.DiscardAsId != null)
@@ -1688,6 +1731,8 @@ public partial class TestBattle : Control
 				{
 					_waitingForChoice = false;
 				}
+
+				_bonusLabor.Clear(); // Неиспользованный труд сгорает.
 
 				if (!_gameEnded)
 					StartNextTurn();
@@ -1774,25 +1819,22 @@ public partial class TestBattle : Control
 	}
 	/// <summary>
 	/// Начало новой фазы: карты, у которых запланирована трансформация в этот тип фазы
-	/// и которые сейчас действуют (ActingPlayer — их контроллер), меняют форму.
+	/// меняют форму в ход любого игрока.
 	/// </summary>
 	private void BeginPhase()
 	{
 		if (_gameEnded) return;
 
-		PlayerState acting = ActingPlayer;
-
-		// 1. Трансформации.
+		// Трансформации обеих сторон.
 		foreach (Card card in AllCreatures
 			.Where(c => c.TransformPhaseType == _phase
-				&& c.Player == acting
-				&& c.Data.TransformToId != null)
+				&& c.HasAny(a => a.TransformToId != null))
 			.ToList())
 		{
 			TransformCard(card);
 		}
 
-		// 2. Авто-атака вожака в фазу атаки его владельца.
+		// Автоатаки обеих сторон.
 		AutoAttackWithWolves();
 	}
 	/// <summary>
@@ -1836,17 +1878,14 @@ public partial class TestBattle : Control
 		RefreshView();
 	}
 	/// <summary>
-	/// Каждый вожак текущего игрока в начале фазы атаки объявляет атаку на случайное существо
-	/// в радиусе 1 ряда (независимо от владельца). Атака неотменяема.
+	/// В каждую фазу атаки вожак выбирает ближайшее существо любой стороны.
 	/// </summary>
 	private void AutoAttackWithWolves()
 	{
 		if (_phase != BattlePhase.Attack) return;
 
 		foreach (Card wolf in AllCreatures.Where(c =>
-			c.Player == _currentPlayer
-			&& !c.IsDead
-			&& c.HasAny(a => a.AutoAttacksNearestCreature)
+			!c.IsDead && c.HasAny(a => a.AutoAttacksNearestCreature)
 			&& !c.IsTapped
 			&& !c.IsPreparing
 			&& !c.IsImmobilized
@@ -1856,18 +1895,15 @@ public partial class TestBattle : Control
 			Lane wolfLane = LaneOf(wolf);
 			if (wolfLane == null) continue;
 
-			List<Card> candidates = AllCreatures
-				.Where(c => c != wolf
-					&& !c.IsDead
-					&& LaneOf(c) is { } l
-					&& Math.Abs(l.Row - wolfLane.Row) <= 1)
-				.ToList();
-
-			if (candidates.Count == 0) continue;
-
+			int range = AttackRange(wolf);
+			var nearest = AllCreatures.Where(c => c != wolf && !c.IsDead)
+				.GroupBy(c => Math.Abs(LaneOf(c).Row - wolfLane.Row))
+				.Where(group => group.Key <= range)
+				.OrderBy(group => group.Key)
+				.FirstOrDefault();
+			if (nearest == null) continue;
+			var candidates = nearest.ToList();
 			Card target = candidates[_rng.Next(candidates.Count)];
-
-			// Обходим CanAttack: вожак атакует и своих, и на любой линии в радиусе 1.
 			DeclareAttack(wolf, LaneOf(target), target, fromAutoAttack: true);
 		}
 	}
@@ -2011,7 +2047,10 @@ public partial class TestBattle : Control
 		// Видит ли существо оппонент
 		PlayerState viewer = _localPlayer ?? acting;
 		foreach (Card card in AllCreatures)
- 			card.SetVisibilityForViewer(!card.IsInvisible || card.Player == viewer);
+		{
+			card.SetVisibilityForViewer(!card.IsInvisible || card.Player == viewer);
+			AnimateStackEntry(card);
+		}
 
 		// Рубашка — только в руке. Карта ушла из руки (разыграна, лежит в окне оплаты) — её видят оба.
 		// Без этого карта соперника так и оставалась рубашкой вверх и на поле.
@@ -2050,6 +2089,7 @@ public partial class TestBattle : Control
 
 		foreach (Attack attack in _attacks)
 		{
+			if (!AttackVisibleToViewer(attack)) continue;
 			attack.Attacker.SetHighlight(AttackerColor);
 			if (attack.TargetCard != null)
 				attack.TargetCard.SetHighlight(TargetColor);
@@ -2125,7 +2165,7 @@ public partial class TestBattle : Control
 		public Card TargetCard { get; set; } = targetCard;
 
 		/// <summary>Линия цели: линия существа или сама атакованная линия.</summary>
-		public Lane TargetLane { get; } = targetLane;
+		public Lane TargetLane { get; set; } = targetLane;
 
 		/// <summary>Линия, с которой напали. Нужна для правил блока (полёт, скорость).</summary>
 		public Lane OriginLane { get; } = originLane;

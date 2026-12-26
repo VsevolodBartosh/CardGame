@@ -59,8 +59,8 @@ public partial class TestBattle
 		// 2. Круги драфта. Сначала выбираются 4 случайных типа маны из 8:
 		//    в пул попадают карты, в цене которых есть хотя бы один из этих типов.
 		//    Если карт не хватает — добираем нейтральные/бесплатные/за труд.
-		//    Если среди типов оказалась вера — обязательно включаем все карты, связанные с верой.
-		ManaType[] draftTypes = ManaTypeExtensions.MainTypes
+		//    При выборе веры резервируем места для её источников.
+		ManaType[] draftTypes = ManaTypeExtensions.AllTypes
 			.OrderBy(_ => _rng.Next())
 			.Take(4)
 			.ToArray();
@@ -70,13 +70,13 @@ public partial class TestBattle
 			.Where(c => !c.IsPayment && !c.IsHero && c.InDraft)
 			.ToList();
 
-		var poolList = new List<string>();
+		var poolList = new List<CardData>();
 		foreach (CardData c in allDraftable)
 		{
 			bool matchesType = c.Cost.Any(mc => mc.Types.Any(t => draftTypes.Contains(t)));
-			bool mustInclude = faithChosen && CardsData.GivesFaith(c);
+			bool mustInclude = faithChosen && c.GivesFaith;
 			if (matchesType || mustInclude)
-				poolList.Add(c.Id);
+				poolList.Add(c);
 		}
 
 		// Карт для драфта нужно ровно 40. Добиваем недостающие нейтральными/бесплатными/за труд.
@@ -84,9 +84,8 @@ public partial class TestBattle
 		if (poolList.Count < needed)
 		{
 			var fallback = allDraftable
-				.Where(c => !poolList.Contains(c.Id))
+				.Where(c => !poolList.Contains(c))
 				.Where(IsNeutralOrLaborCard)
-				.Select(c => c.Id)
 				.OrderBy(_ => _rng.Next())
 				.ToList();
 			poolList.AddRange(fallback.Take(needed - poolList.Count));
@@ -95,8 +94,13 @@ public partial class TestBattle
 		if (poolList.Count < needed)
 			throw new InvalidOperationException($"Для драфта нужно минимум {needed} карт, сейчас {poolList.Count}.");
 
-		string[] shuffled = poolList.OrderBy(_ => _rng.Next()).Take(needed).ToArray();
-		var pool = new Queue<string>(shuffled);
+		var selected = poolList
+			.OrderByDescending(c => faithChosen && c.GivesFaith)
+			.ThenBy(_ => _rng.Next())
+			.Take(needed)
+			.OrderBy(_ => _rng.Next())
+			.Select(c => c.Id);
+		var pool = new Queue<string>(selected);
 
 		// Первым выбирают по очереди: в нечётных кругах Игрок 2, в чётных Игрок 1.
 		// Взятые карты копятся прямо в списках DraftCollection: так окно драфта сразу их видит.
@@ -122,9 +126,18 @@ public partial class TestBattle
 		foreach (PlayerState player in Players)
 			player.Deck.AddRange(PaymentCardsFor(player.Deck));
 
-		PlaceOnLane(CreateCard(firstOnField, first, first.Hand), first.NearestLane);
-		PlaceOnLane(CreateCard(secondOnField, second, second.Hand), second.NearestLane);
+		Card firstHero = CreateCard(firstOnField, first, first.Hand);
+		PlaceOnLane(firstHero, first.NearestLane);
+		Card secondHero = CreateCard(secondOnField, second, second.Hand);
+		PlaceOnLane(secondHero, second.NearestLane);
 		_heroesPlaced = true; // С этого момента игрок без героя на поле проигрывает.
+
+		// Способности стартового героя (Стражи Визиря).
+		foreach (Card hero in new[] { firstHero, secondHero })
+		{
+			foreach (AbilityData ability in hero.Abilities)
+				ability.OnStartingHero?.Invoke(Context(hero, hero.Player, null));
+		}
 		_draft = null;        // Драфт закончился: окно выбора больше не показывает боковые панели.
 
 		// Кто ходит первым, не берёт карту в свой первый ход: считаем, что добор уже сделан.

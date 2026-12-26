@@ -438,7 +438,7 @@ public partial class TestBattle
 	{
 		// Во время драфта рядом с выбором видно, что игрок уже набрал (_draft); после драфта — нет.
 		List<string> picked = await _draftView.Pick($"{player.Name}: {text}", ids, min, max, CardScene,
-			_draft?.GetValueOrDefault(player), _draft?.GetValueOrDefault(OpponentOf(player)));
+			_draft?.GetValueOrDefault(player), _draft?.GetValueOrDefault(OpponentOf(player)), down: BottomSeat(player));
 		Send(BattleCommand.WithStrings("pick", [], [.. picked]));
 	}
 
@@ -456,7 +456,7 @@ public partial class TestBattle
 		if (_pendingAnswers.TryDequeue(out PendingAnswer answer) && answer.Pick != null)
 		{
 			// Убрать окно просмотра до SetResult: следующий выбор (или окно для своего выбора) откроется сразу внутри него.
-			_draftView.StopWatching();
+			_draftView.StopWatching(ids.Count);
 			ShowHint("");
 			answer.Pick.SetResult(ids);
 		}

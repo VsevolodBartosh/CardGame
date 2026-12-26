@@ -208,6 +208,9 @@ public sealed class CardData
 	/// <summary>false — служебная карта, в драфт не попадает (например, «Легион (чары)»).</summary>
 	public bool InDraft { get; init; } = true;
 
+	/// <summary>Источник веры. В драфте с верой гарантированно входит в набор обычных карт, если допущен к нему.</summary>
+	public bool GivesFaith { get; init; }
+
 	/// <summary>Жетон (Крыса): создаётся способностями, в драфт не попадает, при смерти просто исчезает.</summary>
 	public bool IsToken { get; init; }
 
